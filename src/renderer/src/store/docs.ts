@@ -4,6 +4,8 @@ import { omni } from '@/lib/omni'
 import { getEditor } from '@/panes/editor/editor-host'
 import { relPath, workspaceOfPath } from '@/panes/editor/editor-logic'
 import { leaves, useLayout } from './layout'
+import { docKindFor } from './control-logic'
+import { dirName, kindOf } from './preview-logic'
 import { useSessions } from './sessions'
 import { useUi, type LaunchTarget } from './ui'
 
@@ -36,8 +38,16 @@ interface DocsState {
    * y tipo, solo se enfoca. Devuelve la sesión, o `null` si main no pudo (sin workspace, ruta fuera).
    */
   open(workspaceId: string, path: string, kind: DocKind, target: LaunchTarget): Promise<SessionInfo | null>
-  /** Editor en un split a la derecha del pane con foco (quick open `⌘⏎`), en el workspace que contiene la ruta. */
+  /**
+   * Editor en un split a la derecha del pane con foco (quick open `⌘⏎`), en el workspace que contiene la
+   * ruta. Un Markdown abre la vista previa, que ya se edita ahí (§3.20); ⌘⇧V lleva al código.
+   */
   openEditorBeside(path: string): Promise<void>
+  /**
+   * Abre un archivo local por su ruta, esté o no en un proyecto: fuera de todos, su carpeta pasa a ser uno
+   * (los documentos solo se leen y escriben dentro de un workspace). Lanza con mensaje humano si no se pudo.
+   */
+  openAnywhere(path: string, target: LaunchTarget): Promise<SessionInfo>
   /** Cierra el pane (mata la sesión) si no está sucio; si lo está, abre la confirmación y devuelve `false`. */
   closeIfClean(id: string): boolean
   /**
@@ -155,10 +165,24 @@ export const useDocs = create<DocsState>((set, get) => ({
     const ws = workspaceOfPath(s.workspaces, path, s.currentWorkspaceId)
     if (!ws) return
     try {
-      await get().open(ws.id, path, 'editor', 'split-right')
+      await get().open(ws.id, path, kindOf(path) === 'md' ? 'preview' : 'editor', 'split-right')
     } catch (e) {
       console.warn('No se pudo abrir el editor', e)
     }
+  },
+
+  async openAnywhere(path, target) {
+    const s = useSessions.getState()
+    // Solo carpetas de este Mac: un servidor puede tener la misma ruta y el archivo sería otro.
+    let ws = workspaceOfPath(s.workspaces.filter((w) => !w.host), path, s.currentWorkspaceId)
+    if (!ws) {
+      // Registrar el home entero como proyecto metería todo el disco del usuario en la búsqueda de archivos.
+      if (dirName(path) === homeOf(path)) throw new Error(`${path} está suelto en tu carpeta de usuario: muévelo a una carpeta`)
+      ws = (await s.openProjectPath(dirName(path))).workspace
+    }
+    const info = await get().open(ws.id, path, docKindFor(path), target)
+    if (!info) throw new Error(`No se pudo abrir ${path}`)
+    return info
   },
 
   closeIfClean(id) {

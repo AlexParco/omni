@@ -38,7 +38,7 @@ function installedFonts(current: TerminalFontId): Array<{ value: string; label: 
     .filter((id) => id === current || id === 'geist-mono' || fontInstalled(TERMINAL_FONTS[id].family))
     .map((id) => ({ value: id, label: TERMINAL_FONTS[id].name }))
 }
-const LAYER_TITLE: Record<Layer, string> = { global: 'Globales (⌘)', list: 'En la lista', terminal: 'En la terminal, tras el prefijo', worktrees: 'En Worktrees', review: 'En la revisión', broadcast: 'En Broadcast', editorTree: 'En el árbol del editor' }
+const LAYER_TITLE: Record<Layer, string> = { global: 'Globales (⌘)', list: 'En la lista', terminal: 'En la terminal, tras el prefijo', worktrees: 'En Worktrees', review: 'En la revisión', broadcast: 'En Broadcast', editorTree: 'En el árbol del editor', markdown: 'En el Markdown editable' }
 const LAYER_DESC: Record<Layer, string> = {
   global: 'Valen con cualquier foco. Llevan ⌘ para no robarle teclas a la terminal.',
   list: 'Teclas sueltas, estilo vim, con el teclado en el sidebar.',
@@ -46,9 +46,10 @@ const LAYER_DESC: Record<Layer, string> = {
   worktrees: 'Teclas sueltas con la vista Worktrees en pantalla.',
   review: 'Teclas sueltas con la revisión de un worktree en pantalla.',
   broadcast: 'Teclas sueltas con la vista Broadcast en pantalla.',
-  editorTree: 'Teclas sueltas con el árbol lateral de un editor (⌘E) enfocado.'
+  editorTree: 'Teclas sueltas con el árbol lateral de un editor (⌘E) enfocado.',
+  markdown: 'Formato con el cursor en un Markdown editable; ganan sobre los globales (⌘B es negrita, no el sidebar).'
 }
-const LAYERS: Layer[] = ['global', 'list', 'terminal', 'worktrees', 'review', 'broadcast', 'editorTree']
+const LAYERS: Layer[] = ['global', 'list', 'terminal', 'worktrees', 'review', 'broadcast', 'editorTree', 'markdown']
 
 /** Mismo criterio que `sanitize` en main: ctrl o alt obligatorios, nunca ⌘ (reservado a lo global). */
 function validatePrefix(chord: Chord): string | null {
@@ -186,7 +187,14 @@ export function SettingsPanel(): JSX.Element {
           <Field label="Abrir al iniciar sesión" description="omni se abre solo al prender la Mac. Solo en la app instalada.">
             <Switch label="Abrir omni al iniciar sesión" on={settings.openAtLogin} onChange={(openAtLogin) => void update({ openAtLogin })} />
           </Field>
+          <DialogSection title="Agentes">Cómo se abren los agentes que lanza omni.</DialogSection>
+          <Field label="Sin pedir permisos" description="Claude Code se abre con --dangerously-skip-permissions y Codex con --full-auto. ⌥⏎ en el launcher abre uno pidiendo permisos.">
+            <Switch label="Lanzar agentes sin pedir permisos" on={settings.skipPermissions} onChange={(skipPermissions) => void update({ skipPermissions })} />
+          </Field>
           <DialogSection title="Servidores">Se conectan por SSH con tu ssh y tus llaves; omni no guarda contraseñas.</DialogSection>
+          <Field label="Reenviar puertos" description="Lo que levantes en un servidor con terminales abiertas se abre en el Mac en el mismo localhost:puerto. Aparece en Puertos.">
+            <Switch label="Reenviar solos los puertos de los servidores" on={settings.autoForwardPorts} onChange={(autoForwardPorts) => void update({ autoForwardPorts })} />
+          </Field>
           {hosts.map((h) => {
             const st = hostStatus[h.id]
             const detail = st?.state === 'error' ? (st.error ?? 'sin conexión') : st?.state === 'connected' ? `${st.system ?? ''}${st.tools && !st.tools.dtach ? ' · sin dtach: las terminales mueren si se corta la conexión' : ''}` : hostStateLabel(st)

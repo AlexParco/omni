@@ -291,6 +291,25 @@ describe('HostRegistry contra el ssh falso', { timeout: 30_000 }, () => {
     }
   })
 
+  it('forwardPort: un servidor del Mac solo en IPv6 cuenta como ocupado (el túnel no le roba localhost)', async () => {
+    const { createServer } = await import('node:net')
+    // La sonda de `isFree` corta la conexión de golpe: sin manejador, el ECONNRESET del lado servidor tumba el proceso.
+    const server = createServer((c) => {
+      c.on('error', () => undefined)
+      c.end('del mac')
+    })
+    await new Promise<void>((r) => server.listen(0, '::1', () => r()))
+    const port = (server.address() as { port: number }).port
+    try {
+      await registry.connect(hostId)
+      expect(await registry.forwardPort(hostId, port)).not.toBe(port)
+      await registry.unforwardPort(hostId, port)
+      expect(registry.forwardsOf(hostId)).toEqual([])
+    } finally {
+      server.close()
+    }
+  })
+
   it('connect en paralelo reusa la misma conexión en curso', async () => {
     const [a, b] = await Promise.all([registry.connect(hostId), registry.connect(hostId)])
     expect(a).toBe(b)

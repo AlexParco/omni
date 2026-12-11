@@ -194,6 +194,14 @@ describe('DEFAULT_BINDINGS', () => {
     expect(km.resolve(['list'], 'cmd+s')).toBeUndefined()
   })
 
+  it('la capa markdown gana sobre global dentro del editor y no se cuela fuera', () => {
+    const km = new Keymap()
+    applyKeybindings(DEFAULT_SETTINGS, km)
+    expect(km.resolve(['markdown', 'global'], 'cmd+b')).toBe('markdown.bold')
+    expect(km.resolve(['markdown', 'global'], 'cmd+k')).toBe('quickopen.open')
+    expect(km.resolve(['global'], 'cmd+b')).toBe('sidebar.toggle')
+  })
+
   it('la capa editorTree resuelve las teclas del árbol lateral y no se cuela en la lista', () => {
     const km = new Keymap()
     applyKeybindings(DEFAULT_SETTINGS, km)

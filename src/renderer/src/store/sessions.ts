@@ -7,6 +7,7 @@ import { disposeTerminal, screenLines } from '@/panes/terminal/terminal-host'
 import { activeTabOf, focusedSessionId, leaves, tabsOf, useLayout, type Leaf, type Tab } from './layout'
 import { forgetPasteMode, notePasteMode } from './paste-mode'
 import { pruneState } from './persist'
+import { useSettings } from './settings'
 import { useUi } from './ui'
 
 /** `question`: el agente pidió atención (BEL) y nadie le ha escrito desde entonces. */
@@ -73,7 +74,10 @@ interface SessionState {
   refreshForeground(): Promise<void>
   /** Carga real; `init` la serializa. No llamar directo. */
   initOnce(): Promise<void>
-  /** Crea el PTY. Dónde se muestra lo decide el comando que llama (tab o split). `args` son flags extra para el CLI del agente. */
+  /**
+   * Crea el PTY; dónde se muestra lo decide el comando que llama (tab o split). `args` son flags extra
+   * para el CLI del agente; sin `args`, aplica el ajuste `skipPermissions` (ver `launchArgs`).
+   */
   create(agent: AgentId, args?: string[]): Promise<SessionInfo | null>
   addProject(): Promise<void>
   /**
@@ -508,9 +512,10 @@ export const useSessions = create<SessionState>((set, get) => ({
     }
   },
 
-  async create(agent, args) {
+  async create(agent, requested) {
     const workspaceId = get().currentWorkspaceId ?? get().workspaces[0]?.id
     if (!workspaceId) return null
+    const args = launchArgs(agent, requested, useSettings.getState().settings.skipPermissions)
     let info: SessionInfo
     try {
       info = await omni.invoke('session:create', args && args.length > 0 ? { agent, workspaceId, args } : { agent, workspaceId })
@@ -847,6 +852,17 @@ export const STATUS_LABEL: Record<SessionStatus, string> = { question: 'pregunta
 /** Flag con la que cada CLI deja de pedir permisos (⌥⏎ en el launcher). Sin flag, el agente se lanza normal. */
 export const SKIP_PERMISSIONS: Partial<Record<AgentId, string>> = { claude: '--dangerously-skip-permissions', codex: '--full-auto' }
 
+/**
+ * Flags con que se lanza un agente. `requested` explícito (aunque sea `[]`) manda; sin él, el agente
+ * lleva su flag de "sin pedir permisos" cuando el ajuste `skipPermissions` está encendido. Así el
+ * launcher, broadcast y "mandar a un agente nuevo" siguen el mismo ajuste sin repetir la regla.
+ */
+export function launchArgs(agent: AgentId, requested: string[] | undefined, skipPermissions: boolean): string[] | undefined {
+  if (requested !== undefined) return requested
+  const flag = SKIP_PERMISSIONS[agent]
+  return skipPermissions && flag ? [flag] : undefined
+}
+
 /** La sesión se lanzó con la flag de "sin permisos" de su agente: la franja y el tab lo marcan. */
 export function skipsPermissions(session: Pick<SessionInfo, 'agent' | 'args'>): boolean {
   const flag = SKIP_PERMISSIONS[session.agent]
@@ -1121,3 +1137,9 @@ export function reviveNotice(r: ReviveSummary): string | null {
   if (r.resumed <= 0) return head
   return `${head}: ${r.resumed === 1 ? '1 agente retomó su conversación' : `${r.resumed} agentes retomaron su conversación`}`
 }
+
+// "Mostrar ocultos" sin ningún proyecto oculto no muestra nada y, recordado (§3.5c), haría que el próximo
+// proyecto que se oculte se quede a la vista: se apaga solo. Antes de cargar los proyectos no se sabe.
+useSessions.subscribe((s) => {
+  if (s.ready && useUi.getState().showHidden && !s.projects.some((p) => p.hidden)) useUi.getState().setShowHidden(false)
+})

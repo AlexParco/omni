@@ -59,13 +59,13 @@ export function isInside(parent: string, child: string): boolean {
 }
 
 /**
- * Esquemas que DOMPurify deja en `href`/`src` del Markdown pintado: web (`http(s)`, `mailto`, `tel`),
+ * Esquemas que se dejan en el `src` de una imagen del Markdown pintado (`RichMarkdownView`): web (`http(s)`, `mailto`, `tel`),
  * el protocolo del workspace (`omni-file:`) y las rutas relativas o anclas (sin esquema). Todo lo demás
  * (`javascript:`, `data:`, `file:`, `vbscript:`…) se quita del atributo.
  */
 export const ALLOWED_URI = /^(?:(?:https?|mailto|tel|omni-file):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i
 
-/** `true` si DOMPurify dejaría ese `href`/`src` (misma regla que `ALLOWED_URI`). */
+/** `true` si ese `src` se puede pintar (regla `ALLOWED_URI`); si no, la imagen queda sin `src`. */
 export function isAllowedUri(uri: string): boolean {
   return ALLOWED_URI.test(uri.trim())
 }

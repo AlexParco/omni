@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { FileHit } from '@shared/types'
+import type { FileHit, PathSuggestion } from '@shared/types'
 import { omni } from '@/lib/omni'
 
 /**
@@ -18,8 +18,8 @@ interface QuickOpenState {
   index: number
   /** Archivos de main para `filesQuery`; vacío si la consulta no pide archivos. */
   files: FileHit[]
-  /** Carpetas que main sugiere para la ruta escrita (abrir proyecto por ruta); vacío si no se escribe una ruta. */
-  paths: string[]
+  /** Carpetas y archivos que main sugiere para la ruta escrita (§3.11); vacío si no se escribe una ruta. */
+  paths: PathSuggestion[]
   /** Rama git por workspace, con el momento en que se pidió. */
   branches: Record<string, Branch>
   setQuery(query: string): void
@@ -28,7 +28,7 @@ interface QuickOpenState {
   reset(): void
   /** Pide a main los archivos que casan (debounce de 80 ms); `null` descarta la lista. */
   searchFiles(text: string | null, limit: number): void
-  /** Pide a main las carpetas que completan la ruta (mismo debounce que los archivos); `null` las descarta. */
+  /** Pide a main las carpetas y los archivos que completan la ruta (mismo debounce que los archivos); `null` las descarta. */
   suggestPaths(input: string | null): void
   /** Pide la rama del workspace si no está en cache o ya caducó. */
   loadBranch(workspaceId: string): void
@@ -53,8 +53,9 @@ export const useQuickOpen = create<QuickOpenState>((set, get) => ({
   paths: [],
   branches: {},
 
-  // Los archivos son de la consulta anterior: se vacían hasta que main conteste la nueva.
-  setQuery: (query) => set({ query, index: 0, files: [] }),
+  // Archivos y rutas son de la consulta anterior: se vacían hasta que main conteste la nueva, así un ⏎
+  // rápido no abre lo sugerido para otro texto.
+  setQuery: (query) => set({ query, index: 0, files: [], paths: [] }),
   setIndex: (index) => set({ index }),
 
   reset() {

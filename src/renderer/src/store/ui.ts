@@ -55,8 +55,11 @@ export type Overlay =
   | 'confirmOverwriteDoc'
 /** Dónde cae lo que lance el launcher. */
 export type LaunchTarget = 'tab' | 'split-right' | 'split-down'
-/** Cómo se lanza el agente: `yolo` = con su flag de "sin pedir permisos" (⌥⏎ en el launcher). */
-export type LaunchMode = 'normal' | 'yolo'
+/**
+ * Cómo se lanza el agente: `default` sigue el ajuste `skipPermissions`; ⌥⏎ en el launcher fuerza lo
+ * contrario: `yolo` (con su flag de "sin pedir permisos") o `ask` (pidiendo permisos).
+ */
+export type LaunchMode = 'default' | 'ask' | 'yolo'
 /** Vista principal: la flota (panes del workspace) u otra vista (Worktrees, revisión, broadcast) que la reemplaza sin desmontarla. */
 export type View = 'fleet' | 'worktrees' | 'review' | 'broadcast'
 
@@ -69,6 +72,8 @@ interface UiState {
   view: View
   launchTarget: LaunchTarget
   launchMode: LaunchMode
+  /** URL pegada en el launcher: el navegador que lance `session.new.browser` la abre al nacer. */
+  launchUrl: string | null
   /** Sesiones a matar cuando el usuario confirme en el overlay `confirmKill`. */
   pendingKill: string[]
   /** Ubicación a quitar (con sus sesiones) cuando el usuario confirme en `confirmRemoveLocation`. */
@@ -107,6 +112,8 @@ interface UiState {
   closeOverlay(): void
   setLaunchTarget(target: LaunchTarget): void
   setLaunchMode(mode: LaunchMode): void
+  /** Deja la URL que abrirá el próximo navegador del launcher; `closeOverlay` la limpia si se cancela. */
+  setLaunchUrl(url: string | null): void
   setPendingKill(ids: string[]): void
   setPendingRemoveLocation(workspaceId: string | null): void
 }
@@ -114,6 +121,7 @@ interface UiState {
 const COLLAPSED_KEY = 'omni.sidebar.collapsed'
 const SIDEBAR_KEY = 'omni.sidebar.hidden'
 const SIDEBAR_WIDTH_KEY = 'omni.sidebar.width'
+const SHOW_HIDDEN_KEY = 'omni.sidebar.showHidden'
 
 /** Límites y valor por defecto del ancho del sidebar (el de `--sidebar-w` en tokens.css). */
 export const SIDEBAR_MIN = 220
@@ -161,6 +169,24 @@ function writeSidebarCollapsed(collapsed: boolean): void {
   }
 }
 
+/** "Mostrar ocultos" (§3.5c) sobrevive a cerrar y reabrir omni, como el resto del sidebar. */
+function readShowHidden(): boolean {
+  try {
+    return localStorage.getItem(SHOW_HIDDEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeShowHidden(show: boolean): void {
+  try {
+    if (show) localStorage.setItem(SHOW_HIDDEN_KEY, '1')
+    else localStorage.removeItem(SHOW_HIDDEN_KEY)
+  } catch {
+    /* sin storage no se recuerda; no pasa nada */
+  }
+}
+
 function readCollapsed(): Record<string, true> {
   try {
     const ids: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]')
@@ -183,14 +209,15 @@ export const useUi = create<UiState>((set) => ({
   overlay: null,
   view: 'fleet',
   launchTarget: 'tab',
-  launchMode: 'normal',
+  launchMode: 'default',
+  launchUrl: null,
   pendingKill: [],
   pendingRemoveLocation: null,
   prefixArmed: false,
   collapsed: readCollapsed(),
   sidebarCollapsed: readSidebarCollapsed(),
   sidebarWidth: readSidebarWidth(),
-  showHidden: false,
+  showHidden: readShowHidden(),
   dragging: false,
   // `document` opcional: el store también corre en los tests de Node.
   windowFocused: typeof document === 'undefined' ? true : document.hasFocus(),
@@ -204,7 +231,10 @@ export const useUi = create<UiState>((set) => ({
     writeSidebarWidth(sidebarWidth)
     set({ sidebarWidth })
   },
-  setShowHidden: (showHidden) => set({ showHidden }),
+  setShowHidden(showHidden) {
+    writeShowHidden(showHidden)
+    set({ showHidden })
+  },
   setDragging: (dragging) => set({ dragging }),
   setCollapsed(projectId, collapsed) {
     set((s) => {
@@ -221,9 +251,10 @@ export const useUi = create<UiState>((set) => ({
   setView: (view) => set({ view }),
   openOverlay: (overlay) => set({ overlay }),
   // Cerrar un overlay limpia el destino del launcher: un split cancelado no debe contaminar el siguiente ⌘T.
-  closeOverlay: () => set({ overlay: null, launchTarget: 'tab', launchMode: 'normal' }),
+  closeOverlay: () => set({ overlay: null, launchTarget: 'tab', launchMode: 'default', launchUrl: null }),
   setLaunchTarget: (launchTarget) => set({ launchTarget }),
   setLaunchMode: (launchMode) => set({ launchMode }),
+  setLaunchUrl: (launchUrl) => set({ launchUrl }),
   setPendingKill: (pendingKill) => set({ pendingKill }),
   setPendingRemoveLocation: (pendingRemoveLocation) => set({ pendingRemoveLocation })
 }))

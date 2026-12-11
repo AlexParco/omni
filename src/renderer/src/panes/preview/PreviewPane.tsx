@@ -1,31 +1,25 @@
-import DOMPurify from 'dompurify'
-import { useEffect, useLayoutEffect, useMemo, useRef, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 import { commands } from '@/core/commands/registry'
 import { hintFor } from '@/features/palette/Palette'
 import { useLayout } from '@/store/layout'
 import { usePreview, type PreviewDoc } from '@/store/preview'
-import { ALLOWED_URI, baseName, toFileUrl, typeLabel, zoomLabel } from '@/store/preview-logic'
+import { baseName, toFileUrl, typeLabel, zoomLabel } from '@/store/preview-logic'
 import { useSessions } from '@/store/sessions'
 import { useSettings } from '@/store/settings'
 import { useUi } from '@/store/ui'
 import { Badge } from '@/ui/Badge'
 import { Empty } from '@/ui/Empty'
 import { IconButton } from '@/ui/Button'
-import { ArrowLeft, Code2, ICON, Minus, Plus } from '@/ui/icons'
+import { ArrowLeft, Bold, Code2, Heading2, ICON, Italic, List, ListTodo, Minus, Plus, SquareCode } from '@/ui/icons'
 import { focusStays } from '@/panes/pane-focus'
-import { renderMarkdown } from './markdown'
 import { registerPreviewPane, unregisterPreviewPane } from './preview-host'
+import { RichMarkdownView } from './RichMarkdownView'
 import './preview.css'
 
 interface Props {
   sessionId: string
   /** Pane con el foco del layout. */
   focused: boolean
-}
-
-/** Solo HTML (sin SVG ni MathML en línea) y con `omni-file:` permitido en las imágenes (`ALLOWED_URI`, con tests). */
-function sanitize(html: string): string {
-  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, ALLOWED_URI_REGEXP: ALLOWED_URI, FORBID_TAGS: ['style', 'form', 'input', 'button'] })
 }
 
 /** URL del archivo por el protocolo, con la versión para que `<img>` y el visor PDF recarguen al cambiar en disco. */
@@ -36,8 +30,8 @@ function fileUrl(doc: PreviewDoc): string | null {
 
 /**
  * Pane de vista previa (ARCHITECTURE §3.20): barra con atrás, nombre, tipo, aviso, zoom (imágenes) y
- * el botón para abrir el editor del mismo archivo al lado; debajo el documento. Markdown pasa por
- * `markdown-it` y `DOMPurify`; imágenes y PDF llegan por `omni-file://`. El store vigila el archivo
+ * el botón para abrir el editor del mismo archivo al lado; debajo el documento. Markdown se edita ahí
+ * mismo (`RichMarkdownView`, con la barra de formato); imágenes y PDF llegan por `omni-file://`. El store vigila el archivo
  * mientras el pane está montado (`file:watch`) y escucha `file:changed` una sola vez para todos.
  *
  * Foco: la raíz es enfocable (`tabindex=-1`), como la del navegador; su focus/blur mantienen `ui.focus`.
@@ -77,24 +71,18 @@ export function PreviewPane({ sessionId, focused }: Props): JSX.Element {
 
   // Documento nuevo: arriba del todo. Con `#anchor` pendiente, al encabezado (y se olvida).
   const hash = doc?.pendingHash ?? null
-  const text = doc?.kind === 'md' ? doc.text : null
   const docPath = doc?.path
-  const workspaceId = doc?.workspaceId
-  const workspacePath = doc?.workspacePath
   const kind = doc?.kind
-  // Solo se vuelve a pintar el Markdown cuando cambia el texto o el archivo, no con cada aviso o zoom.
-  const html = useMemo(() => {
-    if (text === null || docPath === undefined || workspaceId === undefined || workspacePath === undefined) return ''
-    return sanitize(renderMarkdown(text, { workspaceId, workspacePath, docPath }))
-  }, [text, docPath, workspaceId, workspacePath])
+  // El editor pinta el texto en un efecto propio: hasta que decide (`editable`), los encabezados no existen.
+  const painted = doc?.kind === 'md' ? doc.editable !== null || doc.error !== null : true
   useLayoutEffect(() => {
     const body = bodyRef.current
     if (!body || hash === null) return
     // Tras seguir `otro.md#x` el texto llega después: se espera a que la prosa esté pintada.
-    if (kind === 'md' && html === '') return
+    if (!painted) return
     if (kind === 'md') body.querySelector(`#${CSS.escape(hash)}`)?.scrollIntoView({ block: 'start' })
     usePreview.getState().clearHash(sessionId)
-  }, [sessionId, kind, hash, html])
+  }, [sessionId, kind, hash, painted])
   useLayoutEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0
   }, [docPath])
@@ -136,7 +124,8 @@ export function PreviewPane({ sessionId, focused }: Props): JSX.Element {
   }
   const onClick = (e: ReactMouseEvent<HTMLDivElement>): void => {
     const a = e.target instanceof Element ? e.target.closest('a[href]') : null
-    if (!a) return
+    // En un Markdown editable el clic pone el cursor en el enlace; ⌘-clic lo sigue.
+    if (!a || (doc?.editable === true && !e.metaKey)) return
     e.preventDefault()
     const href = a.getAttribute('href')
     if (href) void usePreview.getState().followLink(sessionId, href)
@@ -162,6 +151,34 @@ export function PreviewPane({ sessionId, focused }: Props): JSX.Element {
         </span>
         {doc && <Badge title={doc.path}>{typeLabel(doc.path, doc.dims)}</Badge>}
         {doc?.notice && <Badge title={doc.notice}>{doc.notice}</Badge>}
+        {doc?.changedOnDisk && (
+          <Badge tone="mark" title="El archivo cambió en disco y hay cambios sin guardar: al guardar se elige cuál queda">
+            cambió en disco
+          </Badge>
+        )}
+        {doc?.kind === 'md' && doc.editable === false && <Badge title="Tiene sintaxis que el editor no conservaría: edítalo en el código">Solo lectura</Badge>}
+        {doc?.kind === 'md' && doc.editable === true && (
+          <>
+            <IconButton label="Negrita" title={tip('Negrita', 'markdown.bold')} onClick={run('markdown.bold')}>
+              <Bold {...ICON} aria-hidden="true" />
+            </IconButton>
+            <IconButton label="Cursiva" title={tip('Cursiva', 'markdown.italic')} onClick={run('markdown.italic')}>
+              <Italic {...ICON} aria-hidden="true" />
+            </IconButton>
+            <IconButton label="Título" title={tip('Título', 'markdown.heading')} onClick={run('markdown.heading')}>
+              <Heading2 {...ICON} aria-hidden="true" />
+            </IconButton>
+            <IconButton label="Lista" title={tip('Lista', 'markdown.bulletList')} onClick={run('markdown.bulletList')}>
+              <List {...ICON} aria-hidden="true" />
+            </IconButton>
+            <IconButton label="Lista de tareas" title={tip('Lista de tareas', 'markdown.taskList')} onClick={run('markdown.taskList')}>
+              <ListTodo {...ICON} aria-hidden="true" />
+            </IconButton>
+            <IconButton label="Bloque de código" title={tip('Bloque de código', 'markdown.codeBlock')} onClick={run('markdown.codeBlock')}>
+              <SquareCode {...ICON} aria-hidden="true" />
+            </IconButton>
+          </>
+        )}
         {doc?.kind === 'image' && (
           <>
             <IconButton label="Alejar" title={tip('Alejar', 'preview.zoomOut')} onClick={run('preview.zoomOut')}>
@@ -175,7 +192,7 @@ export function PreviewPane({ sessionId, focused }: Props): JSX.Element {
             </IconButton>
           </>
         )}
-        <IconButton label="Abrir en el editor" title={tip('Abrir en el editor', 'preview.toggle')} primary disabled={!doc || doc.kind !== 'md'} onClick={run('preview.toggle')}>
+        <IconButton label="Ver el código" title={tip('Ver el código', 'preview.toggle')} primary disabled={!doc || doc.kind !== 'md'} onClick={run('preview.toggle')}>
           <Code2 {...ICON} aria-hidden="true" />
         </IconButton>
       </div>
@@ -185,7 +202,7 @@ export function PreviewPane({ sessionId, focused }: Props): JSX.Element {
             <span className="empty__meta">{doc.error}</span>
           </Empty>
         ) : doc.kind === 'md' ? (
-          doc.text === null ? null : <article className="prose" data-selectable dangerouslySetInnerHTML={{ __html: html }} />
+          doc.text === null ? null : <RichMarkdownView sessionId={sessionId} doc={doc} />
         ) : doc.kind === 'image' && url ? (
           <img
             ref={imgRef}

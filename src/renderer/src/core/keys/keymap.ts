@@ -7,8 +7,9 @@ import { normalizeChord, type Chord } from './chord'
  *  - `list`:     teclas sueltas estilo vim cuando el foco está en una lista.
  *  - `terminal`: teclas DESPUÉS del prefijo C-a, cuando el foco está en una terminal.
  *  - `editorTree`: teclas sueltas con el foco DOM en el árbol lateral de un editor (§3.19).
+ *  - `markdown`: formato dentro del Markdown editable (§3.20); gana sobre `global` (⌘B es negrita, no el sidebar).
  */
-export type Layer = 'global' | 'list' | 'terminal' | 'worktrees' | 'review' | 'broadcast' | 'editorTree'
+export type Layer = 'global' | 'list' | 'terminal' | 'worktrees' | 'review' | 'broadcast' | 'editorTree' | 'markdown'
 
 export class Keymap {
   private layers: Record<Layer, Map<Chord, string>> = {
@@ -18,7 +19,8 @@ export class Keymap {
     worktrees: new Map(),
     review: new Map(),
     broadcast: new Map(),
-    editorTree: new Map()
+    editorTree: new Map(),
+    markdown: new Map()
   }
 
   bind(layer: Layer, chord: Chord, commandId: string): void {

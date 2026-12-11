@@ -16,6 +16,8 @@ const inXterm = (e: KeyboardEvent): boolean => e.target instanceof HTMLElement &
 const inEditable = (e: KeyboardEvent): boolean => e.target instanceof HTMLElement && e.target.closest('input, textarea') !== null && !inXterm(e)
 /** El árbol lateral de un editor (⌘E, §3.19) tiene el foco DOM: sus teclas sueltas van a la capa `editorTree`. */
 const inEditorTree = (e: KeyboardEvent): boolean => e.target instanceof HTMLElement && e.target.closest('.editor__tree') !== null
+/** Markdown editable (§3.20): su edición básica es suya y el formato se resuelve en la capa `markdown`. */
+const inRichMarkdown = (e: KeyboardEvent): boolean => e.target instanceof HTMLElement && e.target.closest('.rich-md[contenteditable="true"]') !== null
 /** Dentro de un campo de texto, ⌘ + flechas (y la edición básica) son del campo, no de la app. */
 const EDIT_CHORDS = new Set(['cmd+left', 'cmd+right', 'cmd+up', 'cmd+down', 'cmd+backspace', 'cmd+a', 'cmd+z', 'shift+cmd+z', 'cmd+x', 'cmd+c', 'cmd+v'])
 
@@ -78,9 +80,9 @@ export function useKeyboard(): void {
         armBrowserPrefix()
         return
       }
-      if (inEditable(e) && EDIT_CHORDS.has(chord)) return
+      if ((inEditable(e) || inRichMarkdown(e)) && EDIT_CHORDS.has(chord)) return
       // Con una vista propia en pantalla las teclas sueltas son suyas, no de la lista; ⌘ sigue siendo global.
-      const layers: Layer[] = inEditorTree(e) ? ['editorTree', 'global'] : focus === 'terminal' || inEditable(e) ? ['global'] : view === 'worktrees' ? ['worktrees', 'global'] : view === 'review' ? ['review', 'global'] : view === 'broadcast' ? ['broadcast', 'global'] : ['list', 'global']
+      const layers: Layer[] = inRichMarkdown(e) ? ['markdown', 'global'] : inEditorTree(e) ? ['editorTree', 'global'] : focus === 'terminal' || inEditable(e) ? ['global'] : view === 'worktrees' ? ['worktrees', 'global'] : view === 'review' ? ['review', 'global'] : view === 'broadcast' ? ['broadcast', 'global'] : ['list', 'global']
       const id = keymap.resolve(layers, chord)
       if (!id) return
       e.preventDefault()

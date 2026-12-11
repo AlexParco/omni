@@ -3,11 +3,12 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, posix, resolve } from 'node:path'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, shell, type WebContents } from 'electron'
 import type { IpcEventMap, IpcInvokeMap, IpcSendMap } from '@shared/ipc'
-import type { AppState, ReviveSummary, SessionInfo, Workspace } from '@shared/types'
+import type { AppState, ControlCommand, ReviveSummary, SessionInfo, Workspace } from '@shared/types'
 import { externalUrl } from '@shared/url'
 import { findAgent, listAgents } from './services/agents'
 import { applyLoginItem } from './services/login-item'
 import type { HostRegistry } from './services/host-registry'
+import { withForwards, type RemotePortForwarder } from './services/remote-ports'
 import { launchCommand } from './services/revive'
 import type { BroadcastStore } from './services/broadcasts'
 import { sanitizeBroadcasts } from './services/broadcasts'
@@ -89,6 +90,8 @@ export interface IpcDeps {
   control: ControlServer
   diagnostics: DiagnosticsService
   lsp: LspService
+  /** Reenvío automático de puertos de los servidores (§3.26): nombra las filas y atiende "detener" un túnel. */
+  remotePorts: RemotePortForwarder
   /** Actualización del daemon (§3.10c): main la orquesta porque después hay que revivir y recargar. */
   daemon: { upgrade: () => Promise<void> }
 }
@@ -99,7 +102,7 @@ export interface IpcHandle {
   sessionsAdded(list: SessionInfo[]): void
 }
 
-export function registerIpc({ ptys, hosts, revived, projects, settings, browsers, profiles, state, files, todos, branches, notifier, worktrees, git, cost, broadcasts, docs, watcher, whisper, control, diagnostics, lsp, daemon }: IpcDeps): IpcHandle {
+export function registerIpc({ ptys, hosts, revived, projects, settings, browsers, profiles, state, files, todos, branches, notifier, worktrees, git, cost, broadcasts, docs, watcher, whisper, control, diagnostics, lsp, remotePorts, daemon }: IpcDeps): IpcHandle {
   /** Finder y "abrir con" solo sobre rutas de algún workspace (resueltas, sin symlinks que escapen): el renderer no manda rutas arbitrarias al sistema. */
   const insideWorkspace = (path: string): string => {
     if (!isAbsolute(path)) throw new Error(`la ruta tiene que ser absoluta: ${path}`)
@@ -164,6 +167,10 @@ export function registerIpc({ ptys, hosts, revived, projects, settings, browsers
   })
 
   /* socket de control (ARCHITECTURE §3.21): main resuelve `list` y `send`; el resto va al renderer como `app:command` */
+  /** El renderer escucha `app:command` (llegó `control:ready` y no recargó desde entonces). */
+  let controlListening = false
+  /** Comandos del socket que llegaron sin renderer escuchando: salen con el próximo `control:ready`. */
+  const controlQueue: ControlCommand[] = []
   control.attach({
     page: (op, args, from) => {
       if (!isPageOp(op)) return null
@@ -182,9 +189,20 @@ export function registerIpc({ ptys, hosts, revived, projects, settings, browsers
     agents: listAgents,
     emit: (command) => {
       if (BrowserWindow.getAllWindows().length === 0) return false
-      emit('app:command', command)
+      if (controlListening) emit('app:command', command)
+      else controlQueue.push(command)
       return true
     }
+  })
+  // Recargar o cerrar la ventana deja de escuchar hasta el próximo `control:ready`; lo encolado sale entonces.
+  ipcMain.on('control:ready', (event) => {
+    controlListening = true
+    const stop = (): void => {
+      controlListening = false
+    }
+    event.sender.once('did-start-loading', stop)
+    event.sender.once('destroyed', stop)
+    controlQueue.splice(0).forEach((command) => emit('app:command', command))
   })
   handle('app:commandResult', (id, result) => control.resolve(id, result))
   // En dev, el `bin/` del repo; empaquetado, `Resources/bin` (electron-builder `extraResources`).
@@ -311,8 +329,17 @@ export function registerIpc({ ptys, hosts, revived, projects, settings, browsers
   handle('session:foreground', () => ptys.foreground())
   // Puertos en escucha (§3.24): `lsof` + `ps`, subiendo por el árbol hasta el shell de cada sesión.
   const ports = new PortScanner({ owners: () => ptys.pids() })
-  handle('ports:list', () => ports.list())
-  handle('ports:stop', (pid, port) => ports.stop(pid, port))
+  // Los túneles a un servidor salen como filas propias con su host (§3.26), no como un `ssh` más.
+  handle('ports:list', async () => withForwards(await ports.list(), hosts.allForwards(), (id) => hosts.nameOf(id), (id, port) => remotePorts.processOf(id, port)))
+  handle('ports:stop', async (pid, port) => {
+    // Detener un túnel lo cierra; matar su proceso (el ControlMaster) cortaría todas las terminales del host.
+    const forward = hosts.forwardAt(port)
+    if (forward) {
+      await remotePorts.dismiss(forward.hostId, forward.remote)
+      return { ok: true, forced: false }
+    }
+    return ports.stop(pid, port)
+  })
   handle('state:load', () => {
     const saved = state.load()
     if (!saved) return null
@@ -432,6 +459,9 @@ export function registerIpc({ ptys, hosts, revived, projects, settings, browsers
     }
     return null
   })
+  handle('clipboard:writeText', (text) => {
+    clipboard.writeText(text)
+  })
   handle('file:saveDrop', (name, data) => saveDropped(join(tmpdir(), 'omni-drops'), name, data))
   handle('file:uploadDrop', async (workspaceId, name, data) => {
     const workspace = projects.workspace(workspaceId)
@@ -527,6 +557,7 @@ export function registerIpc({ ptys, hosts, revived, projects, settings, browsers
   const usage = new UsageService({ cost: () => cost.summary(), fetch: (url, init) => net.fetch(url, init) })
   handle('usage:get', (force) => usage.report(force === true))
   cost.onChanged((summary) => emit('cost:changed', summary))
+  remotePorts.onChanged(() => emit('ports:changed'))
 
   /* documentos: editor y vista previa (ARCHITECTURE §3.19, §3.20). Las rutas pasan por la ruta real: nada fuera de un workspace. */
   const roots = (): string[] => projects.workspaces().map((w) => w.path)

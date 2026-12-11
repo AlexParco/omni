@@ -3,6 +3,7 @@ import { LocationPathDialog } from '@/features/hosts/LocationPathDialog'
 import { LocationPicker } from '@/features/hosts/LocationPicker'
 import { LocationRenameDialog, ProjectAddPicker, ProjectMergePicker, ProjectNewDialog, ProjectRenameDialog } from '@/features/hosts/ProjectDialogs'
 import type { JSX } from 'react'
+import { omni } from '@/lib/omni'
 import { useEffect } from 'react'
 import { BroadcastNewDialog } from '@/features/broadcast/BroadcastNewDialog'
 import { BroadcastView } from '@/features/broadcast/BroadcastView'
@@ -109,7 +110,8 @@ export function App(): JSX.Element {
     const stopWindowFocus = watchWindowFocus()
     // Daemon de otro build (app empaquetada): el pie ofrece "Actualizar terminales" (ARCHITECTURE §3.10c).
     void useDaemon.getState().refresh()
-    void init()
+    // Con proyectos y sesiones cargados, los comandos del socket (`omni open`, Finder) ya encuentran dónde caer.
+    void init().then(() => omni.send('control:ready'))
     return () => {
       unregister()
       unsubscribeSettings?.()

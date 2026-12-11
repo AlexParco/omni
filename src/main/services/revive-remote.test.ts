@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SavedSession } from '@shared/daemon'
 import type { AgentDef, SessionInfo, Workspace } from '@shared/types'
-import { claudeTranscriptCheck, reviveRemote, type RemoteHosts } from './revive'
+import { claudeTranscriptCheck, remoteSqliteCommand, reviveRemote, type RemoteHosts } from './revive'
 import type { CreateOptions, SessionBackend } from './session-backend'
 
 const WS: Workspace = { id: 'w1', projectId: 'p1', name: 'Local', path: '/home/deploy/api', kind: 'local', host: 'h1' }
@@ -145,5 +145,63 @@ describe('reviveRemote', () => {
     const r = await reviveRemote(deps(b.backend, h))
     expect(r.sessions.map((s) => s.id)).toEqual(['s2'])
     expect(b.live.map((s) => s.id).sort()).toEqual(['s1', 's2'])
+  })
+})
+
+describe('reviveRemote con OpenCode', () => {
+  const OPENCODE: AgentDef = { id: 'opencode', name: 'OpenCode', badge: 'OC', command: 'opencode' }
+  const T = 1_800_000_000_000
+  const oc = (over: Partial<SavedSession> = {}): SavedSession => ({ id: 's1', agent: 'opencode', workspaceId: 'w1', cwd: WS.path, createdAt: T, ...over })
+  type Row = { id: string; cwd: string; at: number }
+  /**
+   * Host reiniciado (sin dtach vivo) con la base de OpenCode `rows`. Imita el SQL lo justo: una consulta por
+   * id devuelve solo esa fila; la de candidatos, todas (la ventana y la carpeta las filtra `pickCandidate`).
+   */
+  const host = (rows: Row[], code = 0): RemoteHosts & { ran: string[] } => {
+    const ran: string[] = []
+    const answer = (cmd: string): Row[] => (cmd.includes('where id = ') ? rows.filter((r) => cmd.includes(r.id)) : rows)
+    return {
+      ran,
+      ensure: () => Promise.resolve({ transport: { run: (cmd: string) => (ran.push(cmd), Promise.resolve({ code, stdout: Buffer.from(JSON.stringify(answer(cmd))) })) } }),
+      hasSession: () => Promise.resolve(false),
+      terminalSpawn: (_h, id) => Promise.resolve({ file: 'ssh', args: ['-tt', '--', `dtach ${id}`], reconnect: true })
+    }
+  }
+  const ocDeps = (b: SessionBackend, h: RemoteHosts) => ({ ...deps(b, h), findAgent: () => OPENCODE })
+
+  it('host reiniciado: retoma con -s la conversación de esa carpeta nacida tras el lanzamiento', async () => {
+    const b = backend([oc()])
+    const h = host([
+      { id: 'ses_vieja', cwd: WS.path, at: T - 3_600_000 },
+      { id: 'ses_buena', cwd: WS.path, at: T + 40_000 },
+      { id: 'ses_otra_carpeta', cwd: '/home/deploy/web', at: T + 1_000 }
+    ])
+    const r = await reviveRemote(ocDeps(b.backend, h))
+    expect(h.ran[0]).toContain('~/.local/share/opencode/opencode.db')
+    expect(b.created[0]).toMatchObject({ command: 'opencode -s ses_buena', resumeId: 'ses_buena', restoreScreen: true })
+    expect(r.resumed).toBe(1)
+  })
+
+  it('con resumeId guardado: lo retoma si sigue en la base; si no, arranca limpio', async () => {
+    const kept = backend([oc({ resumeId: 'ses_guardada' })])
+    await reviveRemote(ocDeps(kept.backend, host([{ id: 'ses_guardada', cwd: WS.path, at: T - 99_999_999 }])))
+    expect(kept.created[0].command).toBe('opencode -s ses_guardada')
+    const gone = backend([oc({ resumeId: 'ses_borrada' })])
+    await reviveRemote(ocDeps(gone.backend, host([{ id: 'ses_otra', cwd: WS.path, at: T + 5_000 }])))
+    expect(gone.created[0].command).toBe('opencode')
+  })
+
+  it('sin python3 en el host (o consulta fallida): relanza limpio, no se traba', async () => {
+    const b = backend([oc()])
+    const r = await reviveRemote(ocDeps(b.backend, host([{ id: 'ses_x', cwd: WS.path, at: T + 1 }], 127)))
+    expect(b.created[0].command).toBe('opencode')
+    expect(r.sessions).toHaveLength(1)
+  })
+
+  it('remoteSqliteCommand: ruta y SQL viajan como argumentos entre comillas, nunca dentro del script', () => {
+    const cmd = remoteSqliteCommand("~/it's.db", "select 'x'")
+    expect(cmd.startsWith('python3 -c ')).toBe(true)
+    expect(cmd).toContain(`'~/it'\\''s.db'`)
+    expect(cmd.endsWith(`'select '\\''x'\\'''`)).toBe(true)
   })
 })

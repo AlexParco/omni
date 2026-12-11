@@ -25,6 +25,9 @@
   --pane-dim: 0.88;
   /* Mitad del pane donde caerá otro que se está arrastrando por su franja. */
   --drop-zone: rgba(255, 255, 255, 0.09);
+  /* Barra de scroll de listas y diálogos: discreta en reposo, más clara al pasar el mouse. */
+  --scrollbar-thumb: rgba(255, 255, 255, 0.1);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.2);
   --shadow: 0 30px 80px -20px #000;
   /* Widget flotante (Tareas): material translúcido que deja ver la app detrás, como los widgets de
    * macOS; sombra en dos capas, una de contacto y otra de ambiente, en lugar de borde. */

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, type Dirent, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, posix, resolve, sep } from 'node:path'
-import type { FolderCandidate, IssueInfo, Project, ProjectLocation, Workspace, Worktree } from '@shared/types'
+import type { FolderCandidate, IssueInfo, PathSuggestion, Project, ProjectLocation, Workspace, Worktree } from '@shared/types'
 import { CONFIG_DIR, WORKTREES_ROOT } from '../paths'
 
 const DEFAULT_FILE = join(CONFIG_DIR, 'projects.json')
@@ -51,16 +51,29 @@ export function validateProjectPath(raw: string, home = homedir()): string {
   return path
 }
 
-/** Cuántas carpetas sugiere `suggestProjectPaths`. */
+/** Cuántas carpetas (y cuántos archivos) sugiere `suggestProjectPaths`. */
 const SUGGEST_MAX = 8
 
+/** Carpeta o archivo de una entrada; un symlink cuenta como aquello a lo que apunta (roto: nada). */
+function entryKind(dir: string, e: Dirent): PathSuggestion['kind'] | null {
+  if (e.isDirectory()) return 'dir'
+  if (e.isFile()) return 'file'
+  if (!e.isSymbolicLink()) return null
+  try {
+    const st = statSync(join(dir, e.name))
+    return st.isDirectory() ? 'dir' : st.isFile() ? 'file' : null
+  } catch {
+    return null
+  }
+}
+
 /**
- * Autocompletado de carpetas para abrir un proyecto por ruta (quick open, §3.11): `~/priv` →
- * `/Users/yo/private`; con barra final lista las hijas. Solo carpetas (sin ocultas salvo que lo
- * escrito empiece por `.`) que cuelgan del home, en orden alfabético, como mucho `SUGGEST_MAX`.
- * Lo que no es una ruta (`~` o `/` al inicio) devuelve `[]`. Exportado para tests.
+ * Autocompletado de rutas del quick open (§3.11): `~/priv` → `/Users/yo/private`; con barra final lista
+ * las hijas. Carpetas (se abren como proyecto) y archivos (se abren tal cual) que cuelgan del home, sin
+ * ocultos salvo que lo escrito empiece por `.`, en orden alfabético: primero hasta `max` carpetas y
+ * luego hasta `max` archivos. Lo que no es una ruta (`~` o `/` al inicio) devuelve `[]`. Exportado para tests.
  */
-export function suggestProjectPaths(input: string, home = homedir(), max = SUGGEST_MAX): string[] {
+export function suggestProjectPaths(input: string, home = homedir(), max = SUGGEST_MAX): PathSuggestion[] {
   const raw = input.trim()
   if (!raw.startsWith('~') && !raw.startsWith('/')) return []
   if (raw.startsWith('~') && raw !== '~' && !raw.startsWith('~/')) return []
@@ -69,18 +82,19 @@ export function suggestProjectPaths(input: string, home = homedir(), max = SUGGE
   const dir = listing ? resolve(expanded) : dirname(resolve(expanded))
   const prefix = listing ? '' : basename(expanded).toLowerCase()
   if (!startsWithDir(realOrResolved(dir), realOrResolved(home))) return []
-  let entries
+  let entries: Dirent[]
   try {
     entries = readdirSync(dir, { withFileTypes: true })
   } catch {
     return []
   }
-  return entries
-    .filter((e) => e.isDirectory() && e.name.toLowerCase().startsWith(prefix) && (!e.name.startsWith('.') || prefix.startsWith('.')))
-    .map((e) => e.name)
-    .sort((a, b) => a.localeCompare(b))
-    .slice(0, max)
-    .map((name) => join(dir, name))
+  const named = entries.filter((e) => e.name.toLowerCase().startsWith(prefix) && (!e.name.startsWith('.') || prefix.startsWith('.'))).sort((a, b) => a.name.localeCompare(b.name))
+  const out: Record<PathSuggestion['kind'], PathSuggestion[]> = { dir: [], file: [] }
+  for (const e of named) {
+    const kind = entryKind(dir, e)
+    if (kind && out[kind].length < max) out[kind].push({ path: join(dir, e.name), kind })
+  }
+  return [...out.dir, ...out.file]
 }
 
 interface Persisted {

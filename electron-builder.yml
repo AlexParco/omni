@@ -19,6 +19,12 @@ asar: true
 asarUnpack:
   - node_modules/typescript-language-server/**
 npmRebuild: false
+# Finder ofrece omni para abrir Markdown ("Abrir con", o como app por defecto): lo abre en el editor rich (§3.20).
+fileAssociations:
+  - ext: [md, markdown, mdx]
+    name: Markdown Document
+    role: Editor
+    rank: Alternate
 mac:
   target:
     - target: dir

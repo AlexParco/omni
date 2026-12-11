@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -216,21 +216,34 @@ describe('suggestProjectPaths', () => {
   })
   afterEach(() => rmSync(home, { recursive: true, force: true }))
 
-  it('completa por prefijo (sin distinguir mayúsculas), lista con barra final y solo carpetas', () => {
-    expect(suggestProjectPaths('~/private/om', home)).toEqual([join(home, 'private/omni'), join(home, 'private/omnibus')])
-    expect(suggestProjectPaths('~/private/', home)).toEqual([join(home, 'private/omni'), join(home, 'private/omnibus'), join(home, 'private/zeta')])
-    expect(suggestProjectPaths('~/pro', home)).toEqual([join(home, 'Proyectos')])
-    expect(suggestProjectPaths(`${home}/private/z`, home)).toEqual([join(home, 'private/zeta')])
+  /** Solo las rutas de un tipo: así se leen las aserciones. */
+  const of = (kind: 'dir' | 'file', input: string): string[] =>
+    suggestProjectPaths(input, home)
+      .filter((s) => s.kind === kind)
+      .map((s) => s.path)
+
+  it('completa por prefijo (sin distinguir mayúsculas), lista con barra final; carpetas primero', () => {
+    expect(of('dir', '~/private/om')).toEqual([join(home, 'private/omni'), join(home, 'private/omnibus')])
+    expect(of('dir', '~/private/')).toEqual([join(home, 'private/omni'), join(home, 'private/omnibus'), join(home, 'private/zeta')])
+    expect(of('dir', '~/pro')).toEqual([join(home, 'Proyectos')])
+    expect(of('dir', `${home}/private/z`)).toEqual([join(home, 'private/zeta')])
+    expect(suggestProjectPaths('~/private/om', home).map((s) => s.kind)).toEqual(['dir', 'dir', 'file'])
+  })
+
+  it('archivos también con la ruta completa; un symlink cuenta como su destino; nada fuera del home', () => {
+    symlinkSync(join(home, 'private/omni.txt'), join(home, 'private/enlace.txt'))
+    symlinkSync(join(home, 'private/zeta'), join(home, 'private/atajo'))
+    symlinkSync(join(home, 'no-existe'), join(home, 'private/roto'))
+    expect(of('file', `${home}/private/omni.txt`)).toEqual([join(home, 'private/omni.txt')])
+    expect(of('file', '~/private/')).toEqual([join(home, 'private/enlace.txt'), join(home, 'private/omni.txt')])
+    expect(of('dir', '~/private/a')).toEqual([join(home, 'private/atajo')])
+    expect(of('file', '/etc/hosts')).toEqual([])
   })
 
   it('ocultas solo si se escriben; nada fuera del home ni lo que no es ruta', () => {
-    expect(suggestProjectPaths('~/', home)).not.toContain(join(home, '.config'))
-    expect(suggestProjectPaths('~/.co', home)).toEqual([join(home, '.config')])
-    expect(suggestProjectPaths('/etc/', home)).toEqual([])
-    expect(suggestProjectPaths('~/../', home)).toEqual([])
-    expect(suggestProjectPaths('omni', home)).toEqual([])
-    expect(suggestProjectPaths('~nadie', home)).toEqual([])
-    expect(suggestProjectPaths('~/nope/x', home)).toEqual([])
+    expect(of('dir', '~/')).not.toContain(join(home, '.config'))
+    expect(of('dir', '~/.co')).toEqual([join(home, '.config')])
+    for (const q of ['/etc/', '~/../', 'omni', '~nadie', '~/nope/x']) expect(suggestProjectPaths(q, home)).toEqual([])
   })
 })
 

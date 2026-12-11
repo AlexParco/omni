@@ -3,6 +3,7 @@ import type { FileHit, SessionInfo } from '@shared/types'
 import { commands, type Command } from '@/core/commands/registry'
 import { chordOf } from '@/core/keys/chord'
 import { hintFor } from '@/features/palette/Palette'
+import { workspaceOfPath } from '@/panes/editor/editor-logic'
 import { useClock } from '@/store/clock'
 import { useCost } from '@/store/cost'
 import { sessionCostLabel } from '@/store/cost-logic'
@@ -18,7 +19,7 @@ import { AgentIcon, Command as CommandIcon, File, Folder, ICON, Search } from '@
 import { Kbd } from '@/ui/Kbd'
 import { Row, RowEnd, RowLabel, RowMeta } from '@/ui/Row'
 import { Toggle } from '@/ui/Toggle'
-import { openAgent, openFile, openProjectPath, runCommand } from './actions'
+import { openAgent, openFile, openPathFile, openProjectPath, runCommand } from './actions'
 import { KIND_LABEL, KINDS, LIMIT_ALL, LIMIT_KIND, PREFIX, completePath, nextKind, parseQuery, pathQuery, rank, withKind, type Range } from './search'
 import '@/ui/overlay.css'
 import './quickopen.css'
@@ -29,6 +30,8 @@ type Item =
   | { kind: 'file'; id: string; hit: FileHit; ranges: Range[] }
   /** Carpeta sugerida para la ruta escrita: ⏎ la abre como proyecto (§3.11). */
   | { kind: 'folder'; id: string; path: string }
+  /** Archivo sugerido para la ruta escrita: ⏎ lo abre, esté o no en un proyecto. */
+  | { kind: 'pathFile'; id: string; path: string }
 
 const STATUS_RANK: Record<SessionStatus, number> = { question: 0, working: 1, idle: 2 }
 
@@ -72,7 +75,7 @@ export function QuickOpen(): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
-  // Una ruta (`~/repo`, `/Users/yo/repo`) cambia de modo: solo se listan carpetas para abrir como proyecto.
+  // Una ruta (`~/repo`, `/Users/yo/repo`) cambia de modo: solo se listan carpetas (se abren como proyecto) y archivos.
   const path = pathQuery(query)
   const parsed = parseQuery(query)
   const kind = path === null ? parsed.kind : 'all'
@@ -108,14 +111,19 @@ export function QuickOpen(): JSX.Element {
     return files.slice(0, limit).map((hit) => ({ kind: 'file', id: hit.path, hit, ranges: rank([hit], text, (h) => h.rel)[0]?.match.ranges ?? [] }))
   }, [kind, text, files, limit])
 
-  const folderItems: Item[] = path === null ? [] : paths.map((p) => ({ kind: 'folder', id: p, path: p }))
-
-  const groups = [
-    { title: 'Carpetas', items: folderItems },
-    { title: 'Agentes', items: agents },
-    { title: 'Comandos', items: cmds },
-    { title: 'Archivos', items: fileItems }
-  ].filter((g) => g.items.length > 0)
+  // Modo ruta: solo lo que main sugiere para ella; si no, sesiones, comandos y archivos de los proyectos.
+  const groups = (
+    path !== null
+      ? [
+          { title: 'Carpetas', items: paths.filter((p) => p.kind === 'dir').map((p): Item => ({ kind: 'folder', id: p.path, path: p.path })) },
+          { title: 'Archivos', items: paths.filter((p) => p.kind === 'file').map((p): Item => ({ kind: 'pathFile', id: p.path, path: p.path })) }
+        ]
+      : [
+          { title: 'Agentes', items: agents },
+          { title: 'Comandos', items: cmds },
+          { title: 'Archivos', items: fileItems }
+        ]
+  ).filter((g) => g.items.length > 0)
   const flat = groups.flatMap((g) => g.items)
   const idx = flat.length > 0 ? Math.min(index, flat.length - 1) : 0
   const active: Item | undefined = flat[idx]
@@ -159,6 +167,7 @@ export function QuickOpen(): JSX.Element {
     if (item.kind === 'agent') openAgent(item.id, mods.cmd)
     else if (item.kind === 'command') runCommand(item.command.id)
     else if (item.kind === 'folder') openProjectPath(item.path)
+    else if (item.kind === 'pathFile') openPathFile(item.path, mods.cmd)
     else openFile(item.hit, mods.cmd ? 'open' : mods.alt ? 'reveal' : mods.shift ? 'system' : 'insert')
   }
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
@@ -170,7 +179,7 @@ export function QuickOpen(): JSX.Element {
     }
     if (chord === 'escape') return act(closeOverlay)
     // Escribiendo una ruta, Tab completa con la carpeta activa (como en el shell) en vez de rotar el tipo.
-    if (chord === 'tab' && active?.kind === 'folder') return act(() => setQuery(completePath(query, active.path)))
+    if (chord === 'tab' && active?.kind === 'folder') return act(() => setQuery(completePath(path ?? query, active.path)))
     if (chord === 'tab') return act(() => setQuery(withKind(query, nextKind(kind))))
     if (chord === 'shift+tab') return act(() => setQuery(withKind(query, nextKind(kind, -1))))
     if (chord === 'down' || chord === 'ctrl+j' || chord === 'ctrl+n') return act(() => move(1))
@@ -218,11 +227,12 @@ export function QuickOpen(): JSX.Element {
           {item.kbd && <Kbd>{item.kbd}</Kbd>}
         </>
       )
-    } else if (item.kind === 'folder') {
+    } else if (item.kind === 'folder' || item.kind === 'pathFile') {
+      const PathIcon = item.kind === 'folder' ? Folder : File
       const cut = item.path.lastIndexOf('/') + 1
       body = (
         <>
-          <Folder {...ICON} aria-hidden="true" className="quickopen__icon" />
+          <PathIcon {...ICON} aria-hidden="true" className="quickopen__icon" />
           <RowLabel>{item.path.slice(cut)}</RowLabel>
           <RowMeta>{shortPath(item.path.slice(0, cut))}</RowMeta>
         </>
@@ -302,6 +312,21 @@ export function QuickOpen(): JSX.Element {
         </>
       )
     }
+    if (active.kind === 'pathFile') {
+      const ws = workspaceOfPath(state.workspaces.filter((w) => !w.host), active.path, state.currentWorkspaceId)
+      return (
+        <>
+          <div className="quickopen__title">
+            <File {...ICON} aria-hidden="true" className="quickopen__icon" />
+            <span>{active.path.slice(active.path.lastIndexOf('/') + 1)}</span>
+          </div>
+          <div className="quickopen__props">
+            {prop('ruta', shortPath(active.path), true)}
+            {prop('proyecto', ws?.name ?? 'su carpeta se abre como proyecto')}
+          </div>
+        </>
+      )
+    }
     if (active.kind === 'file') {
       const ws = workspaceOf(state, active.hit.workspaceId)
       return (
@@ -361,7 +386,7 @@ export function QuickOpen(): JSX.Element {
         </div>
         <div className="quickopen__body">
           <div id="quickopen-list" className="quickopen__list" ref={listRef} role="listbox" aria-label="Resultados" data-focus="list" tabIndex={-1}>
-            {flat.length === 0 && <div className="quickopen__empty">{path !== null ? 'Ninguna carpeta con ese nombre.' : 'Nada que coincida.'}</div>}
+            {flat.length === 0 && <div className="quickopen__empty">{path !== null ? 'Ninguna carpeta ni archivo con ese nombre.' : 'Nada que coincida.'}</div>}
             {groups.map((g) => {
               const offset = flat.indexOf(g.items[0])
               return (
@@ -376,7 +401,7 @@ export function QuickOpen(): JSX.Element {
           </div>
           <aside className="quickopen__detail" aria-label="Detalle">
             {renderDetail()}
-            {active && active.kind !== 'folder' && (
+            {active && path === null && (
               <div className="quickopen__detail-foot">
                 <Hint kbd="Tab">tipo</Hint>
               </div>

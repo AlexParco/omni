@@ -102,3 +102,12 @@ export function openProjectPath(path: string): void {
     .openProjectPath(path)
     .catch((e: unknown) => useControl.getState().announce(humanError(e, `No se pudo abrir ${path}`)))
 }
+
+/** Archivo de una ruta escrita: ⏎ lo abre en un tab, ⌘⏎ en un split; fuera de todo proyecto, su carpeta pasa a ser uno. */
+export function openPathFile(path: string, beside: boolean): void {
+  useUi.getState().closeOverlay()
+  useDocs
+    .getState()
+    .openAnywhere(path, beside ? 'split-right' : 'tab')
+    .catch((e: unknown) => useControl.getState().announce(humanError(e, `No se pudo abrir ${path}`)))
+}

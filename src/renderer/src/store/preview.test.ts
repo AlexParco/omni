@@ -9,6 +9,7 @@ const invoke = vi.fn()
 const send = vi.fn()
 const writeText = vi.fn(async (_text: string) => undefined)
 const openDoc = vi.fn(async (..._args: unknown[]) => null)
+const askOverwrite = vi.fn()
 let listeners: Record<string, (...args: unknown[]) => void> = {}
 
 vi.mock('@/lib/omni', () => ({
@@ -23,7 +24,7 @@ vi.mock('@/lib/omni', () => ({
 }))
 vi.mock('@/panes/terminal/terminal-host', () => ({
   screenLines: () => null, disposeTerminal: vi.fn(), getTerminal: () => undefined, blurTerminals: vi.fn() }))
-vi.mock('./docs', () => ({ useDocs: { getState: () => ({ open: (...args: unknown[]) => openDoc(...args) }) } }))
+vi.mock('./docs', () => ({ useDocs: { getState: () => ({ open: (...args: unknown[]) => openDoc(...args), askOverwrite: (id: string) => askOverwrite(id) }) } }))
 
 const WS: Workspace = { id: 'w1', projectId: 'p1', name: 'omni', path: '/repo', kind: 'local' }
 const session = (id: string, agent: SessionInfo['agent'], args?: string[]): SessionInfo => ({ id, agent, workspaceId: WS.id, cwd: '/repo', createdAt: 1, args })
@@ -36,12 +37,14 @@ beforeEach(() => {
   send.mockReset()
   writeText.mockClear()
   openDoc.mockClear()
+  askOverwrite.mockClear()
   invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
     if (channel === 'file:read') {
       const text = files[args[1] as string]
       if (text === undefined) throw new Error("Error invoking remote method 'file:read': Error: Fuera del workspace")
       return { text, mtime: 1 }
     }
+    if (channel === 'file:write') return { mtime: 5 }
     return undefined
   })
   Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText } }, configurable: true })
@@ -93,6 +96,39 @@ describe('open / reload / close', () => {
     await vi.waitFor(() => expect(usePreview.getState().docs['pv1'].text).toBe('# Guía v2'))
     expect(usePreview.getState().docs['pv1'].version).toBe(1)
     files['/repo/docs/guide.md'] = '# Guía'
+  })
+
+  it('guardar deja el texto y su mtime: el file:changed de esa escritura es eco y no recarga', async () => {
+    await usePreview.getState().open('pv1')
+    usePreview.getState().markUnsaved('pv1')
+    expect(await usePreview.getState().save('pv1', '# Guía editada')).toBe(true)
+    expect(usePreview.getState().docs['pv1']).toMatchObject({ text: '# Guía editada', mtime: 5, unsaved: false })
+    invoke.mockClear()
+    listeners['file:changed'](WS.id, '/repo/docs/guide.md', 5)
+    expect(invoke).not.toHaveBeenCalledWith('file:read', expect.anything(), expect.anything())
+  })
+
+  it('un cambio ajeno con cambios sin guardar no los pisa: marca changedOnDisk y guardar pregunta', async () => {
+    await usePreview.getState().open('pv1')
+    usePreview.getState().markUnsaved('pv1')
+    listeners['file:changed'](WS.id, '/repo/docs/guide.md', 9)
+    expect(usePreview.getState().docs['pv1']).toMatchObject({ text: '# Guía', changedOnDisk: true })
+    invoke.mockClear()
+    expect(await usePreview.getState().save('pv1', '# Mío')).toBe(false)
+    expect(askOverwrite).toHaveBeenCalledWith('pv1')
+    expect(invoke).not.toHaveBeenCalledWith('file:write', expect.anything(), expect.anything(), expect.anything())
+    // Recargar (elegido en el overlay) descarta lo propio y trae lo de disco.
+    await usePreview.getState().reload('pv1', true)
+    expect(usePreview.getState().docs['pv1']).toMatchObject({ text: '# Guía', changedOnDisk: false, unsaved: false })
+  })
+
+  it('una tecla durante el guardado deja el editor como sucio', async () => {
+    await usePreview.getState().open('pv1')
+    usePreview.getState().markUnsaved('pv1')
+    const saving = usePreview.getState().save('pv1', '# Uno')
+    usePreview.getState().markUnsaved('pv1')
+    await saving
+    expect(usePreview.getState().docs['pv1'].unsaved).toBe(true)
   })
 
   it('close deja de vigilar; olvida el doc solo si la sesión murió', async () => {

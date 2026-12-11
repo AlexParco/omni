@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ListeningProcess, Workspace } from '@shared/types'
-import { advertisedUrl, extraPorts, groupPorts, homeOf, inWorkspace, loopbackOnly, portPlace, portUrl, samePortOrigin, uptimeLabel, visiblePortIds, workspaceOfPort } from './ports-logic'
+import { advertisedUrl, extraPorts, groupPorts, homeOf, inWorkspace, loopbackOnly, portPlace, portRowId, portUrl, samePortOrigin, uptimeLabel, visiblePortIds, workspaceOfPort } from './ports-logic'
 import { PORTS_IDLE_REFRESH_MS, PORTS_OPEN_REFRESH_MS, STOP_ARM_MS, usePorts } from './ports'
 import { useUi } from './ui'
 
@@ -78,6 +78,24 @@ describe('ports-logic', () => {
     expect(workspaceOfPort({ cwd: '/Users/ana/web/apps/admin/src', sessionId: null }, all, null)?.id).toBe('b')
     expect(workspaceOfPort({ cwd: '/Users/ana/webx', sessionId: null }, all, null)).toBeNull()
     expect(workspaceOfPort({ cwd: '/', sessionId: 's' }, all, 'c')?.id).toBe('c')
+  })
+
+  it('un túnel a un servidor: fila por puerto, lugar con el host y solo workspaces de ese host', () => {
+    const forward = { hostId: 'h1', host: 'vps-dev', remotePort: 4321 }
+    const a = proc(900, 4321, { forward, cwd: '/home/dev/web' })
+    const b = proc(900, 4322, { forward: { ...forward, remotePort: 4322 }, cwd: null })
+    expect(portRowId(a)).toBe('900:4321')
+    expect(portRowId(b)).not.toBe(portRowId(a))
+    expect(portRowId(proc(7, 3000))).toBe('7')
+    expect(portPlace(a)).toBe('vps-dev · ~/web')
+    expect(portPlace(b)).toBe('vps-dev')
+    expect(portPlace(proc(900, 54012, { forward, cwd: null }))).toBe('vps-dev:4321')
+    // Sin el proceso del host, el nombre ya dice `host:puerto`: la segunda línea no lo repite.
+    expect(portPlace(proc(900, 54012, { forward, cwd: null, name: 'vps-dev:4321' }))).toBe('reenviado por SSH')
+    const remote: Workspace = { id: 'r', projectId: 'p', name: 'r', path: '/home/dev/web', kind: 'local', host: 'h1' }
+    const local: Workspace = { id: 'l', projectId: 'p', name: 'l', path: '/home/dev/web', kind: 'local' }
+    expect(workspaceOfPort(a, [local, remote], null)?.id).toBe('r')
+    expect(workspaceOfPort({ cwd: '/home/dev/web', sessionId: null }, [remote, local], null)?.id).toBe('l')
   })
 
   it('samePortOrigin reconoce localhost, 127.0.0.1 y ::1 con el mismo puerto', () => {

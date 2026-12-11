@@ -11,6 +11,7 @@ import { createConnection, createServer } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import { join, posix } from 'node:path'
 import { expandHome } from './projects'
+import { describePortScript, parseDescribe, parseRemotePorts, REMOTE_PORTS_SCRIPT, type LiveForward, type RemoteProcess } from './remote-ports'
 
 /** Cómo lanzar una terminal remota en el daemon: `ssh -tt … <comando>` y si se reconecta sola. */
 export interface RemoteSpawn {
@@ -118,21 +119,33 @@ export function parseStatLines(out: string, root: string): Array<{ rel: string; 
 }
 
 /** `true` si algo escucha en `127.0.0.1:<port>` (el túnel sigue abierto). */
-function isListening(port: number): Promise<boolean> {
+function isListening(port: number, host = '127.0.0.1'): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = createConnection({ host: '127.0.0.1', port })
+    const socket = createConnection({ host, port })
     const done = (ok: boolean): void => {
       socket.destroy()
       resolve(ok)
     }
     socket.once('connect', () => done(true))
-    socket.once('error', () => done(false))
+    // `on` y no `once`: un segundo error (p. ej. ECONNRESET tras el destroy) no debe quedar sin manejar.
+    socket.on('error', () => done(false))
     socket.setTimeout(1000, () => done(false))
   })
 }
 
-/** `true` si se puede escuchar en `127.0.0.1:<port>` (nadie lo ocupa en el Mac). */
-function isFree(port: number): Promise<boolean> {
+/**
+ * `true` si nadie usa `<port>` en el Mac. No basta con poder escuchar en `127.0.0.1`: macOS deja hacerlo
+ * aunque un servidor local escuche en `*` o solo en `::1`, y el túnel le robaría el `localhost:<port>`.
+ * Por eso además nada debe contestar ni en IPv4 ni en IPv6.
+ */
+async function isFree(port: number): Promise<boolean> {
+  if (!(await canBind(port))) return false
+  const [v4, v6] = await Promise.all([isListening(port), isListening(port, '::1')])
+  return !v4 && !v6
+}
+
+/** `true` si se puede escuchar en `127.0.0.1:<port>`. */
+function canBind(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const server = createServer()
     server.once('error', () => resolve(false))
@@ -169,6 +182,8 @@ export class HostRegistry {
   private readonly cliReady = new Set<string>()
   /** Puertos reenviados por host: puerto del host → puerto del Mac. Viven con el ControlMaster. */
   private readonly forwards = new Map<string, Map<number, number>>()
+  /** Aperturas de túnel en curso por `host:puerto` (`forwardPort`). */
+  private readonly forwarding = new Map<string, Promise<number>>()
 
   constructor(private readonly opts: HostRegistryOptions) {}
 
@@ -250,6 +265,18 @@ export class HostRegistry {
    * reenvío vivo; si el master se cayó y con él el túnel, lo vuelve a abrir.
    */
   async forwardPort(hostId: string, remotePort: number): Promise<number> {
+    // Un clic en la franja y una pasada del reenvío automático sobre el mismo puerto comparten la apertura:
+    // en paralelo los dos lo verían libre y el segundo `ssh -O forward` fallaría.
+    const key = `${hostId}:${remotePort}`
+    const inFlight = this.forwarding.get(key)
+    if (inFlight) return inFlight
+    const opening = this.openForward(hostId, remotePort).finally(() => this.forwarding.delete(key))
+    this.forwarding.set(key, opening)
+    return opening
+  }
+
+  /** `forwardPort` sin la exclusión por puerto. */
+  private async openForward(hostId: string, remotePort: number): Promise<number> {
     const host = await this.ensure(hostId)
     const known = this.forwards.get(hostId) ?? new Map<number, number>()
     this.forwards.set(hostId, known)
@@ -306,6 +333,46 @@ export class HostRegistry {
   /** Reenvíos vivos de un host (para Ajustes y tests). */
   forwardsOf(hostId: string): Array<{ remote: number; local: number }> {
     return [...(this.forwards.get(hostId) ?? new Map<number, number>())].map(([remote, local]) => ({ remote, local }))
+  }
+
+  /** Reenvíos vivos de todos los hosts, para partir las filas de Puertos (`withForwards`). */
+  allForwards(): LiveForward[] {
+    return [...this.forwards].flatMap(([hostId, map]) => [...map].map(([remote, local]) => ({ hostId, remote, local })))
+  }
+
+  /** Reenvío al que pertenece un puerto del Mac, o `undefined` si ese puerto no es un túnel de omni. */
+  forwardAt(localPort: number): LiveForward | undefined {
+    return this.allForwards().find((f) => f.local === localPort)
+  }
+
+  /** Cierra el túnel del puerto `remotePort` del host (`ssh -O cancel`). Sin ese reenvío no hace nada. */
+  async unforwardPort(hostId: string, remotePort: number): Promise<void> {
+    const known = this.forwards.get(hostId)
+    const local = known?.get(remotePort)
+    if (local === undefined) return
+    known?.delete(remotePort)
+    await this.sshOf(hostId).transport.cancelForward(local, remotePort)
+  }
+
+  /**
+   * Cierra todos los túneles (al salir de omni). El master sigue vivo por `ControlPersist` para las
+   * terminales del daemon, y con él sus reenvíos: sin esto los puertos del Mac quedarían tomados y un
+   * `pnpm dev` local daría EADDRINUSE. Nunca lanza.
+   */
+  async unforwardAll(): Promise<void> {
+    await Promise.allSettled(this.allForwards().map((f) => this.unforwardPort(f.hostId, f.remote)))
+  }
+
+  /** Puertos de desarrollo que escuchan en el host (§3.26, `parseRemotePorts`). Requiere conexión. */
+  async remotePorts(hostId: string): Promise<number[]> {
+    const r = await this.connected(hostId).transport.run(REMOTE_PORTS_SCRIPT, { timeoutMs: 10_000 })
+    return parseRemotePorts(r.stdout.toString('utf8'))
+  }
+
+  /** Proceso del host que escucha en `port` (nombre y carpeta para Puertos); `null` si no se supo. */
+  async describeRemotePort(hostId: string, port: number): Promise<RemoteProcess | null> {
+    const r = await this.connected(hostId).transport.run(describePortScript(port), { timeoutMs: 10_000 })
+    return parseDescribe(r.stdout.toString('utf8'), Date.now())
   }
 
   async disconnect(id: string): Promise<void> {
@@ -435,6 +502,8 @@ export class HostRegistry {
   private async verify(id: string): Promise<HostStatus> {
     try {
       const reopened = await this.sshOf(id).transport.connect()
+      // Un master nuevo no trae los túneles del anterior: se olvidan para que se vuelvan a abrir.
+      if (reopened) this.forwards.delete(id)
       return reopened ? this.setStatus(this.statusOf(id)) : this.statusOf(id)
     } catch {
       return this.doConnect(id)
@@ -483,7 +552,8 @@ export class HostRegistry {
     }
     this.setStatus({ ...this.statusOf(id), state: 'connecting', error: null })
     try {
-      await host.transport.connect()
+      // Master nuevo: los túneles que se recordaban murieron con el anterior.
+      if (await host.transport.connect()) this.forwards.delete(id)
       const info = await preflight(host.transport)
       // El CLI no frena la conexión: si falla, las terminales funcionan igual y `omni` dice que no está abierto.
       void this.setupCli(id, host, info.home).catch((err: unknown) => console.warn(`[omni] CLI en ${host.transport.target}:`, err))

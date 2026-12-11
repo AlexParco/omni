@@ -96,3 +96,21 @@
 .prose th, .prose td { padding: 5px 10px; text-align: left; border-bottom: 1px solid var(--prose-rule); vertical-align: top; }
 .prose th { color: var(--prose-heading); font-weight: 600; }
 .prose ::selection { background: var(--surface-3); }
+
+/* ---------- Markdown editable (RichMarkdownView): la misma prosa, con cursor ---------- */
+.rich-md__wrap { flex: 1 0 auto; display: flex; flex-direction: column; }
+.rich-md { flex: 1 0 auto; outline: 0; caret-color: var(--text); }
+.rich-md[contenteditable='false'] { caret-color: transparent; }
+/* HTML crudo: se muestra su fuente, atenuada, y se guarda tal cual. */
+.prose .prose__raw { color: var(--prose-muted); white-space: pre-wrap; }
+.prose code.prose__raw { white-space: normal; }
+/* Nodo elegido entero (HTML crudo, imagen): relleno suave, sin marco. */
+.rich-md .ProseMirror-selectednode { background: var(--surface-3); border-radius: var(--radius-sm); }
+/* Lista de tareas: casilla y texto en la misma línea. */
+.prose ul[data-type='taskList'] { list-style: none; padding-left: 0.2em; }
+.prose ul[data-type='taskList'] li { display: flex; gap: 8px; align-items: baseline; }
+.prose ul[data-type='taskList'] li > label { flex: none; }
+.prose ul[data-type='taskList'] li > div { flex: 1; min-width: 0; }
+.prose ul[data-type='taskList'] input[type='checkbox'] { accent-color: var(--prose-link); margin: 0; }
+.prose .tableWrapper { overflow: auto; margin: 0 0 1em; }
+.prose .tableWrapper table { margin: 0; }

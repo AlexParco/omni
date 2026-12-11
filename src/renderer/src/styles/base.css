@@ -21,6 +21,29 @@ body {
   overflow: hidden;
 }
 
+/*
+ * Barra de scroll propia: con "mostrar siempre las barras" de macOS, Chromium pinta la del sistema
+ * (canal gris claro y barra gruesa) que desentona con el tema oscuro. Canal transparente y una barra
+ * fina y redondeada; el borde transparente con `background-clip` la deja en 4 px dentro de 10.
+ */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
 button {
   font: inherit;
   color: inherit;

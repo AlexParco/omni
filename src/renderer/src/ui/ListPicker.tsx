@@ -18,6 +18,8 @@ export interface PickerItem {
   danger?: boolean
   /** No disponible (el `hint` dice por qué): se pinta apagado y ni ⏎ ni el clic lo eligen. */
   disabled?: boolean
+  /** Dato que el ítem lleva para quien lo elige (p. ej. la URL de "Abrir <url>"), cuando el `id` no basta. */
+  value?: string
 }
 
 /** Modificadores con los que se eligió (⌥⏎ en el launcher = sin pedir permisos). */
@@ -36,6 +38,11 @@ interface Props {
   filter?: boolean
   /** `false`: los grupos se separan con una línea, sin título (menú contextual al estilo macOS). */
   groupLabels?: boolean
+  /**
+   * Ítem que depende de lo escrito (p. ej. "Abrir <url>" en el launcher): si devuelve uno, va primero y no
+   * pasa por el filtro; `null` no agrega nada.
+   */
+  lead?: (query: string) => PickerItem | null
 }
 
 const optionId = (id: string): string => `opt-${id.replace(/[^a-z0-9_-]/gi, '-')}`
@@ -47,7 +54,7 @@ const optionId = (id: string): string => `opt-${id.replace(/[^a-z0-9_-]/gi, '-')
  * los ítems no son tabulables y se anuncian por `aria-activedescendant`. Tab no sale del overlay.
  * Al cerrar devuelve el foco a quien lo tenía (normalmente la terminal), salvo que otro ya lo tomara.
  */
-export function ListPicker({ items, placeholder, onPick, onClose, footer, filter = true, groupLabels = true }: Props): JSX.Element {
+export function ListPicker({ items, placeholder, onPick, onClose, footer, filter = true, groupLabels = true, lead }: Props): JSX.Element {
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -55,8 +62,10 @@ export function ListPicker({ items, placeholder, onPick, onClose, footer, filter
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return q ? items.filter((i) => i.label.toLowerCase().includes(q)) : items
-  }, [items, query])
+    const matches = q ? items.filter((i) => i.label.toLowerCase().includes(q)) : items
+    const first = lead?.(query) ?? null
+    return first ? [first, ...matches] : matches
+  }, [items, query, lead])
 
   useEffect(() => setIndex(0), [query])
 

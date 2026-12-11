@@ -42,10 +42,11 @@ vi.mock('./browser', async () => {
 vi.mock('./notify', () => ({ enterSession: vi.fn() }))
 const { reviewOpen, docsOpen } = vi.hoisted(() => ({
   reviewOpen: vi.fn(() => Promise.resolve()),
-  docsOpen: vi.fn((workspaceId: string, path: string, kind: string) => Promise.resolve({ id: 'd-new', agent: kind, workspaceId, cwd: '/x', args: [path], createdAt: 0 }))
+  // Como el real: la sesión nace del tipo de documento que toca a la ruta.
+  docsOpen: vi.fn((path: string) => Promise.resolve({ id: 'd-new', agent: /\.(md|png|pdf)$/.test(path) ? 'preview' : 'editor', workspaceId: 'w1', cwd: '/x', args: [path], createdAt: 0 }))
 }))
 vi.mock('./review', () => ({ useReview: { getState: () => ({ open: reviewOpen }) } }))
-vi.mock('./docs', () => ({ useDocs: { getState: () => ({ open: docsOpen }) } }))
+vi.mock('./docs', () => ({ useDocs: { getState: () => ({ openAnywhere: docsOpen }) } }))
 
 const NOW = new Date(2026, 9, 15, 12, 0, 0).getTime()
 const project = (id: string): Project => ({ id, name: id, locations: [{ id, name: 'Local', path: `/x/${id}` }] })
@@ -143,16 +144,15 @@ describe('dispatch', () => {
 
   it('open archivo: editor en tab nuevo dentro del workspace que lo contiene, con aviso en su franja', async () => {
     const r = await useControl.getState().dispatch(cmd('open', { path: '/x/p1/src/a.ts' }))
-    expect(docsOpen).toHaveBeenCalledWith('w1', '/x/p1/src/a.ts', 'editor', 'tab')
+    expect(docsOpen).toHaveBeenCalledWith('/x/p1/src/a.ts', 'tab')
     expect(r).toEqual({ ok: true, result: { sessionId: 'd-new', workspaceId: 'w1', kind: 'editor' } })
     expect(browser().notify).toHaveBeenCalledWith('d-new', 'MCP · claude')
     expect(invoke).not.toHaveBeenCalledWith('project:addPath', expect.anything())
   })
 
-  it('open archivo: Markdown, imágenes y PDF van a la vista previa; fuera de todo workspace → error humano', async () => {
+  it('open archivo: Markdown, imágenes y PDF van a la vista previa', async () => {
     expect(await useControl.getState().dispatch(cmd('open', { path: '/x/p1/README.md' }))).toEqual({ ok: true, result: { sessionId: 'd-new', workspaceId: 'w1', kind: 'preview' } })
-    expect(docsOpen).toHaveBeenLastCalledWith('w1', '/x/p1/README.md', 'preview', 'tab')
-    expect(await useControl.getState().dispatch(cmd('open', { path: '/otro/lado/a.ts' }))).toEqual({ ok: false, error: 'El archivo no está dentro de ningún proyecto abierto: /otro/lado/a.ts' })
+    expect(docsOpen).toHaveBeenLastCalledWith('/x/p1/README.md', 'tab')
   })
 
   it('browser: navegador nuevo en tab propio, navega y avisa MCP · agente', async () => {

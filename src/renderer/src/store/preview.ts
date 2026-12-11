@@ -4,6 +4,7 @@ import { omni } from '@/lib/omni'
 import { useDocs } from './docs'
 import { baseName, hostOf, isExternal, isInside, kindOf, normalizePath, resolveRelative, splitHref, stepZoom, type PreviewKind } from './preview-logic'
 import { useSessions } from './sessions'
+import { useUi } from './ui'
 
 /** Cuánto dura el aviso de la franja ("Enlace copiado"). */
 const NOTICE_MS = 3000
@@ -18,8 +19,16 @@ export interface PreviewDoc {
   kind: PreviewKind
   /** Rutas anteriores (seguir un enlace apila; `back` desapila). */
   history: string[]
-  /** Fuente Markdown; `null` para imágenes, PDF o mientras carga. */
+  /** Fuente Markdown tal como está en disco (leída o escrita aquí); `null` para imágenes, PDF o mientras carga. */
   text: string | null
+  /** `mtime` de `text` en disco: un `file:changed` con uno igual o menor es el eco de lo propio. */
+  mtime: number | null
+  /** El editor ya pintó `text` y decidió: `true` editable, `false` solo lectura; `null` mientras no. */
+  editable: boolean | null
+  /** El editor tiene cambios que todavía no están en disco: un cambio ajeno no los pisa. */
+  unsaved: boolean
+  /** Cambió en disco con cambios sin guardar: no se autoguarda hasta que el usuario elija (`confirmOverwriteDoc`). */
+  changedOnDisk: boolean
   /** Sube con cada cambio en disco: rompe la caché de `<img>` e `<iframe>`. */
   version: number
   /** Zoom de una imagen; `null` = ajustar al pane. */
@@ -41,10 +50,25 @@ interface PreviewState {
   open(sessionId: string): Promise<void>
   /** El pane se desmontó: deja de vigilar; si la sesión murió, olvida el doc. */
   close(sessionId: string): void
-  /** Vuelve a leer el archivo (cambio en disco). */
-  reload(sessionId: string): Promise<void>
-  /** `file:changed` de main: recarga los panes que muestran esa ruta. La suscripción es única (`ensureWatching`). */
-  fileChanged(workspaceId: string, path: string): void
+  /**
+   * Vuelve a leer el archivo. Si mientras tanto el editor juntó cambios sin guardar, no los pisa: marca
+   * `changedOnDisk`. `force` (Recargar en `confirmOverwriteDoc`) descarta esos cambios.
+   */
+  reload(sessionId: string, force?: boolean): Promise<void>
+  /**
+   * `file:changed` de main: recarga los panes que muestran esa ruta, salvo el eco de lo que escribieron
+   * ellos (`mtime`) y los que tienen cambios sin guardar (esos quedan en `changedOnDisk`). Suscripción única.
+   */
+  fileChanged(workspaceId: string, path: string, mtime: number): void
+  /** El editor del pane tiene cambios todavía no escritos. */
+  markUnsaved(sessionId: string): void
+  /** El editor pintó el texto y decidió si se puede editar (§3.20). */
+  setEditable(sessionId: string, editable: boolean): void
+  /**
+   * Escribe `text` en el archivo del pane y lo deja como el texto conocido. Con `changedOnDisk` y sin
+   * `force` no escribe: abre `confirmOverwriteDoc` y devuelve `false`. Un error queda en la franja.
+   */
+  save(sessionId: string, text: string, force?: boolean): Promise<boolean>
   /** Muestra otro archivo del workspace en el mismo pane (apila el actual en el historial). */
   navigate(sessionId: string, absPath: string, hash?: string): Promise<void>
   back(sessionId: string): Promise<void>
@@ -75,14 +99,17 @@ function errorText(e: unknown, fallback: string): string {
 
 /** Lee el archivo según su tipo: el Markdown como texto; imágenes y PDF los sirve el protocolo. */
 async function readInto(doc: PreviewDoc): Promise<Partial<PreviewDoc>> {
-  if (doc.kind !== 'md') return { text: null, error: null }
+  if (doc.kind !== 'md') return { text: null, mtime: null, error: null }
   try {
-    const { text } = await omni.invoke('file:read', doc.workspaceId, doc.path)
-    return { text, error: null }
+    const { text, mtime } = await omni.invoke('file:read', doc.workspaceId, doc.path)
+    return { text, mtime, error: null }
   } catch (e) {
-    return { text: null, error: errorText(e, 'No se pudo leer el archivo') }
+    return { text: null, mtime: null, error: errorText(e, 'No se pudo leer el archivo') }
   }
 }
+
+/** Ediciones por pane: un guardado que termina tras otra tecla no da el editor por limpio. */
+const edits = new Map<string, number>()
 
 function patch(set: (fn: (s: PreviewState) => Partial<PreviewState>) => void, id: string, p: Partial<PreviewDoc>): void {
   set((s) => {
@@ -96,7 +123,7 @@ let offChanged: (() => void) | null = null
 
 function ensureWatching(): void {
   if (offChanged) return
-  offChanged = omni.on('file:changed', (workspaceId, path) => usePreview.getState().fileChanged(workspaceId, path))
+  offChanged = omni.on('file:changed', (workspaceId, path, mtime) => usePreview.getState().fileChanged(workspaceId, path, mtime))
 }
 
 function stopWatchingIfIdle(docs: Record<string, PreviewDoc>): void {
@@ -111,6 +138,17 @@ function watch(workspaceId: string, path: string): void {
 }
 function unwatch(workspaceId: string, path: string): void {
   void omni.invoke('file:unwatch', workspaceId, path).catch(() => undefined)
+}
+
+/** Lo que se reinicia al mostrar otro archivo en el mismo pane. */
+const FRESH: Partial<PreviewDoc> = { text: null, mtime: null, editable: null, unsaved: false, changedOnDisk: false, zoom: null, dims: null, error: null }
+
+/** Lee el archivo actual del pane y lo deja en el doc, salvo que entretanto el pane ya muestre otro. */
+async function load(sessionId: string): Promise<void> {
+  const doc = usePreview.getState().docs[sessionId]
+  if (!doc) return
+  const read = await readInto(doc)
+  if (usePreview.getState().docs[sessionId]?.path === doc.path) patch(usePreview.setState, sessionId, read)
 }
 
 export const usePreview = create<PreviewState>((set, get) => ({
@@ -138,6 +176,10 @@ export const usePreview = create<PreviewState>((set, get) => ({
       kind: kindOf(path),
       history: [],
       text: null,
+      mtime: null,
+      editable: null,
+      unsaved: false,
+      changedOnDisk: false,
       version: 0,
       zoom: null,
       dims: null,
@@ -150,7 +192,7 @@ export const usePreview = create<PreviewState>((set, get) => ({
     sessions().setTitle(sessionId, baseName(path))
     if (doc.error) return
     watch(doc.workspaceId, path)
-    patch(set, sessionId, await readInto(doc))
+    await load(sessionId)
   },
 
   close(sessionId) {
@@ -162,6 +204,7 @@ export const usePreview = create<PreviewState>((set, get) => ({
     const t = noticeTimers.get(sessionId)
     if (t !== undefined) clearTimeout(t)
     noticeTimers.delete(sessionId)
+    edits.delete(sessionId)
     set((s) => {
       const { [sessionId]: _gone, ...docs } = s.docs
       stopWatchingIfIdle(docs)
@@ -169,17 +212,57 @@ export const usePreview = create<PreviewState>((set, get) => ({
     })
   },
 
-  async reload(sessionId) {
+  async reload(sessionId, force = false) {
     const doc = get().docs[sessionId]
     if (!doc) return
-    patch(set, sessionId, { ...(await readInto(doc)), version: doc.version + 1 })
+    const read = await readInto(doc)
+    const now = get().docs[sessionId]
+    // Se navegó a otro archivo mientras se leía: lo leído no es de este.
+    if (!now || now.path !== doc.path) return
+    if (now.unsaved && !force) {
+      patch(set, sessionId, { changedOnDisk: true, mtime: read.mtime ?? now.mtime })
+      return
+    }
+    if (force) edits.set(sessionId, (edits.get(sessionId) ?? 0) + 1)
+    patch(set, sessionId, { ...read, unsaved: false, changedOnDisk: false, version: now.version + 1 })
   },
 
-  fileChanged(workspaceId, path) {
+  fileChanged(workspaceId, path, mtime) {
     const target = normalizePath(path)
     Object.values(get().docs).forEach((doc) => {
-      if (doc.workspaceId === workspaceId && doc.path === target) void get().reload(doc.sessionId)
+      if (doc.workspaceId !== workspaceId || doc.path !== target) return
+      if (doc.mtime !== null && mtime <= doc.mtime) return
+      // Con cambios sin guardar no se recarga: la barra lo dice ("cambió en disco") y guardar pregunta.
+      if (doc.unsaved) patch(set, doc.sessionId, { changedOnDisk: true, mtime })
+      else void get().reload(doc.sessionId)
     })
+  },
+
+  markUnsaved(sessionId) {
+    edits.set(sessionId, (edits.get(sessionId) ?? 0) + 1)
+    if (get().docs[sessionId]?.unsaved === false) patch(set, sessionId, { unsaved: true })
+  },
+
+  setEditable(sessionId, editable) {
+    if (get().docs[sessionId]?.editable !== editable) patch(set, sessionId, { editable })
+  },
+
+  async save(sessionId, text, force = false) {
+    const doc = get().docs[sessionId]
+    if (!doc) return false
+    if (doc.changedOnDisk && !force) {
+      if (useUi.getState().overlay === null) useDocs.getState().askOverwrite(sessionId)
+      return false
+    }
+    const seq = edits.get(sessionId) ?? 0
+    try {
+      const { mtime } = await omni.invoke('file:write', doc.workspaceId, doc.path, text)
+      if (get().docs[sessionId]?.path === doc.path) patch(set, sessionId, { text, mtime, changedOnDisk: false, unsaved: (edits.get(sessionId) ?? 0) !== seq })
+      return true
+    } catch (e) {
+      get().notify(sessionId, errorText(e, 'No se pudo guardar'))
+      return false
+    }
   },
 
   async navigate(sessionId, absPath, hash) {
@@ -199,10 +282,9 @@ export const usePreview = create<PreviewState>((set, get) => ({
     if (path !== doc.path) {
       unwatch(doc.workspaceId, doc.path)
       watch(doc.workspaceId, path)
-      patch(set, sessionId, { path, kind, history: [...doc.history, doc.path], text: null, zoom: null, dims: null, error: null, pendingHash: hash ?? null })
+      patch(set, sessionId, { path, kind, history: [...doc.history, doc.path], ...FRESH, pendingHash: hash ?? null })
       sessions().setTitle(sessionId, baseName(path))
-      const next = get().docs[sessionId]
-      if (next) patch(set, sessionId, await readInto(next))
+      await load(sessionId)
     } else if (hash) patch(set, sessionId, { pendingHash: hash })
   },
 
@@ -212,10 +294,9 @@ export const usePreview = create<PreviewState>((set, get) => ({
     const prev = doc.history[doc.history.length - 1]
     unwatch(doc.workspaceId, doc.path)
     watch(doc.workspaceId, prev)
-    patch(set, sessionId, { path: prev, kind: kindOf(prev), history: doc.history.slice(0, -1), text: null, zoom: null, dims: null, error: null, pendingHash: null })
+    patch(set, sessionId, { path: prev, kind: kindOf(prev), history: doc.history.slice(0, -1), ...FRESH, pendingHash: null })
     sessions().setTitle(sessionId, baseName(prev))
-    const next = get().docs[sessionId]
-    if (next) patch(set, sessionId, await readInto(next))
+    await load(sessionId)
   },
 
   async followLink(sessionId, href) {

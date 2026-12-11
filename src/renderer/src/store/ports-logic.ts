@@ -1,7 +1,10 @@
 import type { ListeningProcess, SessionInfo, Workspace } from '@shared/types'
 
-/** Id de fila de un proceso (el pid; un proceso es una fila aunque escuche en varios puertos). */
-export const portRowId = (p: Pick<ListeningProcess, 'pid'>): string => String(p.pid)
+/**
+ * Id de fila de un proceso: el pid (un proceso es una fila aunque escuche en varios puertos). Un túnel a
+ * un servidor (§3.26) es una fila por puerto aunque todos salgan del mismo ControlMaster: pid y puerto.
+ */
+export const portRowId = (p: Pick<ListeningProcess, 'pid' | 'ports' | 'forward'>): string => (p.forward ? `${p.pid}:${p.ports[0]}` : String(p.pid))
 
 export interface PortGroups {
   /** Servicios del workspace actual (como el "Active Workspace" de Orca): arriba, separados del resto. */
@@ -68,13 +71,26 @@ function tildePath(path: string, home: string | null): string {
  * Dónde corre, para la segunda línea: `repo/sub · rama` si hay repo (la rama distingue worktrees del
  * mismo repo), si no la carpeta. Las apps del sistema no tienen lugar.
  */
-export function portPlace(p: Pick<ListeningProcess, 'repo' | 'cwd' | 'kind'>, home: string | null = null): string {
+export function portPlace(p: Pick<ListeningProcess, 'repo' | 'cwd' | 'kind' | 'forward' | 'ports' | 'name'>, home: string | null = null): string {
+  if (p.forward) return forwardPlace(p.forward, p.ports[0], p.cwd, p.name)
   if (p.repo) {
     const where = p.repo.sub ? `${p.repo.name}/${p.repo.sub}` : p.repo.name
     return p.repo.branch ? `${where} · ${p.repo.branch}` : where
   }
   if (p.kind === 'system' || p.cwd === null || p.cwd === '/') return ''
   return tildePath(p.cwd, home)
+}
+
+/**
+ * Segunda línea de un túnel (§3.26): el host (con su puerto si en el Mac cayó en otro) y la carpeta del
+ * proceso allá, acortada con `~` según el home del propio host (`/home/<yo>`, `/root`). Si no se supo el
+ * proceso, el nombre de la fila ya es `host:puerto` y aquí solo se dice que es un túnel.
+ */
+export function forwardPlace(forward: NonNullable<ListeningProcess['forward']>, localPort: number, cwd: string | null, name = ''): string {
+  const full = `${forward.host}:${forward.remotePort}`
+  const origin = name === full ? 'reenviado por SSH' : forward.remotePort === localPort ? forward.host : full
+  const home = cwd ? /^(\/home\/[^/]+|\/root|\/Users\/[^/]+)/.exec(cwd)?.[1] ?? null : null
+  return cwd ? `${origin} · ${tildePath(cwd, home)}` : origin
 }
 
 /** Carpeta home del usuario deducida de las rutas de los workspaces (`/Users/<yo>`), para acortar con `~`. */
@@ -108,7 +124,7 @@ export function loopbackOnly(p: Pick<ListeningProcess, 'hosts'>): boolean {
 }
 
 /** Workspace de omni donde corre: el de su sesión, si no el de ruta más larga que contiene su cwd. */
-export function workspaceOfPort(p: Pick<ListeningProcess, 'cwd' | 'sessionId'>, workspaces: readonly Workspace[], sessionWorkspace: string | null): Workspace | null {
+export function workspaceOfPort(p: Pick<ListeningProcess, 'cwd' | 'sessionId' | 'forward'>, workspaces: readonly Workspace[], sessionWorkspace: string | null): Workspace | null {
   if (sessionWorkspace) {
     const ws = workspaces.find((w) => w.id === sessionWorkspace)
     if (ws) return ws
@@ -116,7 +132,9 @@ export function workspaceOfPort(p: Pick<ListeningProcess, 'cwd' | 'sessionId'>, 
   const cwd = p.cwd
   if (!cwd || cwd === '/') return null
   let best: Workspace | null = null
-  for (const w of workspaces) if ((cwd === w.path || cwd.startsWith(`${w.path}/`)) && (!best || w.path.length > best.path.length)) best = w
+  // La carpeta de un túnel es del servidor: solo se compara con los workspaces de ese host (y la local, con los del Mac).
+  const host = p.forward?.hostId
+  for (const w of workspaces) if (w.host === host && (cwd === w.path || cwd.startsWith(`${w.path}/`)) && (!best || w.path.length > best.path.length)) best = w
   return best
 }
 

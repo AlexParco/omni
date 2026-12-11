@@ -77,6 +77,7 @@ el foco (`store/ui.ts`):
 | overlay abierto | solo el toggle del atajo que lo abrió (`⌘K` cierra el quick open, `⇧⌘P` la paleta); el resto lo maneja el overlay | `↑↓ ⏎ Esc` en ListPicker |
 | `list` | `list`, luego `global` | `j k ⏎ n x`, `⌘T` |
 | `terminal` | `global` (⌘) en la app; `terminal` tras el prefijo `C-a` dentro de xterm | `C-a Esc`, `C-a j` |
+| cursor en un Markdown editable (§3.20) | `markdown`, luego `global`; la única capa con ⌘ además de `global`, porque las teclas sueltas escriben | `⌘B` negrita, `⌘K` quick open |
 
 Principios: `⌘` para lo global, teclas sueltas estilo vim en listas, prefijo `C-a` solo
 cuando una terminal tiene el foco, y `Esc` (o `C-a Esc`) siempre vuelve a la lista. Los
@@ -220,12 +221,15 @@ El "proyecto actual" de los comandos (`currentProjectOf`) es el del workspace ac
 
 **Proyectos ocultos (trabajo confidencial, pantalla compartida).** `Project.hidden: true` en
 `projects.json` (`project:setHidden`). `project.hide` / `project.unhide` (menú del proyecto) y
-`project.showHidden` (`⇧⌘H`, "Mostrar u ocultar proyectos ocultos") que alterna `ui.showHidden`, a
-propósito no persistido: tras recargar vuelven a esconderse. Sin `showHidden`, un proyecto oculto no
+`project.showHidden` (`⇧⌘H`, "Mostrar u ocultar proyectos ocultos") que alterna `ui.showHidden`. Se
+recuerda en `localStorage` (`omni.sidebar.showHidden`), como el resto del sidebar: el usuario lo pidió
+así. Antes se reseteaba a propósito al recargar, y cerrar y reabrir omni le escondía lo que tenía a la
+vista; para la pantalla compartida está `⇧⌘H`. Sin ningún proyecto oculto se apaga solo (suscripción en
+`sessions.ts`): recordado así, el próximo proyecto que se ocultara se quedaría a la vista. Sin `showHidden`, un proyecto oculto no
 sale en `listRows`, en la vista ni el conteo de Worktrees, y si era el workspace en pantalla la flota
 pasa al primer proyecto visible (`leaveHidden`, también al arrancar). Con `showHidden` se listan con
 un `EyeOff` junto al nombre, y la cabecera de Proyectos muestra un botón para volver a esconderlos
-(solo entonces: el botón no delata que existen). Sus sesiones siguen vivas y avisando, pero el banner
+(solo entonces, y solo si queda alguno oculto: el botón no delata que existen). Sus sesiones siguen vivas y avisando, pero el banner
 nativo no lleva el título de la sesión, ni lo que dijo el agente, ni el proyecto ("Proyecto oculto").
 Abrirlo por ruta (quick open, `omni open`) enciende
 `showHidden`: se pidió explícitamente. El costo del día lo sigue sumando.
@@ -339,9 +343,12 @@ hooks nativos para Claude Code, observación por regex para los demás. El estad
 main, para que estado y notificaciones funcionen con la ventana oculta.
 
 `SessionCreateInput.args` lleva flags extra para el CLI (main escribe `command + ' ' + args.join(' ')`):
-`⌥⏎` en el launcher lanza con la flag de "sin pedir permisos" del agente (`SKIP_PERMISSIONS` en
-`store/sessions.ts`: `--dangerously-skip-permissions` para Claude Code, `--full-auto` para Codex); el
-modo queda en `ui.launchMode` y lo consume `session.new.*`, igual que el destino del split. Main
+el ajuste `skipPermissions` (Ajustes → Agentes, apagado por defecto) hace que todo agente lanzado sin
+flags explícitas lleve la de "sin pedir permisos" (`SKIP_PERMISSIONS` en `store/sessions.ts`:
+`--dangerously-skip-permissions` para Claude Code, `--full-auto` para Codex). La regla vive en
+`launchArgs`, dentro de `sessions.create`, así que el launcher, broadcast y "mandar a un agente nuevo"
+la siguen igual. `⌥⏎` en el launcher lanza al revés del ajuste (`ui.launchMode`: `default`, `yolo` o
+`ask`, este último con `args: []`); el modo lo consume `session.new.*`, igual que el destino del split. Main
 devuelve las flags en `SessionInfo.args`; `skipsPermissions()` las reconoce y la franja del pane y el
 tooltip del tab marcan "sin permisos" (`Badge` naranja).
 
@@ -378,7 +385,7 @@ Las features (`Sidebar`, `WorkspaceView`, `Layout`) solo deciden qué datos van 
 | `KeyCapture` | botón que captura la siguiente combinación de teclas | `data-capturing`, `data-error` |
 | `Tabs`, `Tab`, `TabAction`, `TabsEnd`, `TabLabel` | barra de tabs; cierre como hermano, nunca anidado | `data-active` |
 | `Strip` + `StripTitle`/`StripEnd`/`StripActions` | cabecera de un pane; no roba el foco | `data-focus` live/layout/none |
-| `ListPicker` | overlay listbox con filtro: paleta, launcher, menú, confirmación; `onPick(item, mods)` trae ⌥/⇧ del ⏎ o clic | `data-menu`, ítems `data-active`/`data-danger` |
+| `ListPicker` | overlay listbox con filtro: paleta, launcher, menú, confirmación; `onPick(item, mods)` trae ⌥/⇧ del ⏎ o clic; `lead(query)` antepone un ítem que no se filtra y lleva su dato en `value` (la URL de "Abrir <url>") | `data-menu`, ítems `data-active`/`data-danger` |
 | `Checkbox` | casilla decorativa de 16 px del to-do: `data-state` todo / done / working (anillo ámbar); no es un control de formulario, la fila entera es la que se activa | `data-state` |
 | `Empty` | estado vacío centrado; `icon` opcional (decorativo) arriba del título | — |
 | `UrlInput` | barra de dirección (`.url-bar` con el `input.url-input` dentro): mono, selecciona todo al enfocarse, ⏎ confirma, Esc restaura; siempre muestra la URL (o el placeholder), sin pastillas dentro: el atajo va en `title` | `data-editing` |
@@ -439,7 +446,10 @@ volver el teclado al renderer esa terminal se enfocaría sola). La raíz y la ba
 `ui.focus` con el mismo focus/blur que el textarea de xterm (§5). `session.leave` (prefijo Esc) y
 cualquier ⌘ que abra un overlay mandan `browser:blur`; `browser:focusView` es el espejo (⏎ en la
 barra, `pane.next` que cae en un navegador). Un navegador nuevo en blanco arranca con la barra
-enfocada.
+enfocada. Pegar una URL en el launcher (`⌘T`) agrega primero "Abrir <url>" (`launcherUrl` en
+`shared/url.ts`: `http(s)://…`, host de desarrollo o dominio suelto; `ListPicker.lead`): ⏎ deja la
+dirección en `ui.launchUrl` y `session.new.browser` crea el navegador donde apuntaba el launcher y la abre,
+con el teclado en la página (e2e `launcher-url`).
 
 **Remontaje.** Zoom y split recrean el pane: `BrowserPane` al montar con el foco del layout e
 intención `terminal` le da el teclado a la página (`focusView`), a la barra si está en blanco, o a
@@ -604,6 +614,17 @@ claude.ai se conserva; el resto va al navegador del sistema. Además `onData` an
 imprimió cada sesión (`sessions.artifacts`) y la franja lo ofrece (`StripLink` "artifact", `prefijo a`,
 `pane.openArtifact`). El navegador abierto para un enlace se reusa aunque la página haya redirigido
 (`openedFor`). Lo prueba `e2e/scenarios/claude-artifact.mjs`.
+
+**Copiar desde la terminal (OSC 52).** Una TUI que captura el mouse (Claude Code, vim) no deja seleccionar
+con el mouse: copia ella misma con OSC 52 (`ESC ] 52 ; c ; <base64>`), que también cruza SSH y dtach.
+`terminal-host` registra el manejador y `parseOsc52` (`panes/terminal/osc52.ts`) decodifica el texto
+en UTF-8; main lo escribe con `clipboard:writeText` (no depende del foco). La consulta `?` se ignora
+(daría el portapapeles del Mac a cualquier proceso, también uno remoto), hay un tope de 1 MiB, y durante
+`session:history` no se copia nada ni suena la campana (el respaldo crudo del daemon repetiría lo viejo).
+Solo copia la terminal con el foco, donde el usuario está seleccionando: un proceso de fondo o de un
+servidor no pisa el portapapeles por su cuenta. Además
+`macOptionClickForcesSelection`: ⌥+arrastre selecciona aunque la TUI capture el mouse, como en iTerm2.
+Lo prueba `e2e/scenarios/osc52-clipboard.mjs`.
 ### 3.10 Persistencia: el daemon y el estado
 
 **Cerrar omni no cierra nada.** Los PTY no viven en Electron sino en `omni-daemon`
@@ -827,11 +848,15 @@ case-insensitive por programación dinámica: +3 inicio de palabra, +4 consecuti
 
 **Abrir proyecto por ruta.** Si lo escrito es una ruta de la carpeta de usuario (`~`, `~/…`,
 `/Users/<yo>/…`, `/home/<yo>/…`: `pathQuery`; `/src/app` sigue siendo búsqueda de archivos), el quick
-open solo lista el grupo Carpetas con lo que sugiere main (`project:suggestPaths`: carpetas que empiezan
-por el último tramo, sin distinguir mayúsculas; con barra final, las hijas; solo dentro del home).
+open lista los grupos Carpetas y Archivos con lo que sugiere main (`project:suggestPaths`, un solo
+`readdir`: carpetas y archivos que empiezan por el último tramo, sin distinguir mayúsculas; con barra final,
+las hijas; un symlink cuenta como lo que apunta; solo dentro del home). La ruta se limpia antes como se
+pega de otro lado: comillas (las de `quoteForShell`), `\ ` de espacios escapados y `file://`.
 `Tab` completa con la activa conservando la forma escrita (`completePath`: `~/priv` → `~/private/`) y
 `⏎` la abre como proyecto (`sessions.openProjectPath`, el mismo camino que `omni open`), o salta al
-existente.
+existente. Un archivo se abre con `⏎` en un tab o con `⌘⏎` en un split por
+`docs.openAnywhere`, el camino de `omni open` y de Finder: fuera de todo proyecto, su carpeta pasa a ser
+uno, salvo el home entero, que se rechaza con un aviso. Lo prueba `e2e/scenarios/quickopen-path-file.mjs`.
 
 **Resultados.** Agentes: todas las sesiones de todos los workspaces, fila con `AgentIcon`, título de
 la sesión y estado (`pregunta` en ámbar, `trabajando`, `listo` en gris; no hay noción de "sin leer")
@@ -1254,10 +1279,42 @@ archivo, cabeceras en split sin desbordes, `⇧F12` y `F2`.
 
 Pane `preview` para Markdown, imágenes y PDF. Main registra el protocolo `omni-file://<workspaceId>/
 <ruta relativa>` que sirve archivos SOLO dentro de ese workspace (sin `..`, realpath comprobado,
-tipo MIME por extensión). Markdown: `markdown-it` + `DOMPurify`, estilos de lectura desde tokens,
-imágenes relativas resueltas al protocolo, enlaces relativos abren otro preview en el mismo pane,
-externos con `shell.openExternal` (confirmación de dominio no hace falta: es el usuario quien
-hace clic). Imágenes: `<img>` centrada con zoom `+ -` y `0`. PDF: `<iframe>` al protocolo (el
+tipo MIME por extensión).
+
+**Markdown editable, como Orca** (`RichMarkdownView`, `rich-markdown.ts`). El documento se edita ya
+pintado con TipTap (StarterKit, listas de tareas, tablas, imágenes; versiones fijas): estilos de lectura
+desde tokens, imágenes relativas resueltas al protocolo (el Markdown guarda el `src` original), encabezados
+con `id` para `#anchor`. Guarda solo 300 ms después de la última tecla (y al desmontar). Barra: negrita,
+cursiva, título, lista, tareas y bloque de código (comandos `markdown.*`, solo con un Markdown editable con
+foco); sus atajos viven en la capa `markdown` del keymap (§3.4), que con el cursor en el editor gana sobre
+`global` (⌘B es negrita, no el sidebar) y se cambia en Ajustes; lo que no está ahí lo atiende TipTap.
+⌘-clic sigue un enlace (relativo: otro preview en el mismo pane; externo: `shell.openExternal`); en solo
+lectura basta el clic. Un solo `MarkdownManager` para todos los panes, con su propio `Marked` (con el
+global, cada instancia volvía a apilar sus tokenizers). Ids de encabezado con `-1`, `-2` si se repiten,
+como en GitHub (decoraciones de ProseMirror, `headingIds`).
+- **El archivo no se reescribe entero.** `index` guarda el texto original de cada bloque de primer nivel
+  y el espacio hasta el siguiente; `serializePreserving` reusa ese texto para los bloques que no cambiaron
+  y solo serializa los editados. Abrir y guardar sin tocar deja el archivo idéntico (probado con README,
+  DESIGN y este documento). Las definiciones `[x]: url` viajan con su bloque y, si este se edita, van al final.
+- **HTML crudo** (`<details>`, `<kbd>`): nodos `rawHtmlBlock` / `rawHtmlInline` que muestran su fuente y
+  la guardan tal cual; nunca se ejecuta. `adapt` reemplaza, en la instancia, dos métodos privados de
+  `MarkdownManager` 3.33.1 para los que TipTap no da opción (HTML en línea y escape de `<`, `>`, `&` solo
+  donde marked los leería como etiqueta o entidad); si una versión nueva los quita, falla al crear el editor.
+- **Fines de línea.** `load` trabaja con `\n` y `save` devuelve `\r\n` si el archivo los tenía; mezclados, solo lectura.
+- **Solo lectura** si abrir y guardar sin tocar cambiaría el contenido (`isFaithful`, sin contar espacios):
+  la barra dice "Solo lectura" y ⌘⇧V lleva al código.
+- **El store manda** (`usePreview`, como el editor de código con su `mtime`): `doc.text` es lo que hay en
+  disco y `mtime` su fecha; el editor solo lo pinta y manda lo editado a `save`. Un `file:changed` con
+  `mtime` igual o menor es el eco del propio guardado. Uno ajeno recarga si no hay cambios sin guardar
+  (`unsaved`); si los hay, no los pisa: marca `changedOnDisk` (la barra dice "cambió en disco") y el
+  siguiente guardado abre `confirmOverwriteDoc` (Sobrescribir / Recargar / Cancelar), el mismo del editor.
+  Una lectura que termina con el pane ya en otro archivo se descarta.
+
+**Abrir.** `⌘⏎` en el quick open sobre un `.md` abre este pane (no el editor de código). Finder: la app
+se registra para `.md`, `.markdown` y `.mdx` (`fileAssociations`, rango `Alternate`: aparece en "Abrir
+con" y se puede elegir por defecto); `open-file` de main pasa por el mismo `open` del socket de control
+(`from: 'finder'`; sin ventana abre una, y un fallo sale en el aviso nativo de macOS), y un archivo fuera de
+todo proyecto abre su carpeta como proyecto, porque los documentos solo se leen y escriben dentro de un workspace. Lo prueba `e2e/scenarios/markdown-rich.mjs`. Imágenes: `<img>` centrada con zoom `+ -` y `0`. PDF: `<iframe>` al protocolo (el
 visor de Chromium). Recarga sola con `file:changed`. Franja: nombre, tipo y `⌘⇧V` para alternar
 "editor ↔ preview" del mismo archivo (abre el otro pane al lado; `⌘⇧P` es la paleta). Historial del
 pane con `⌥⌘[` (`⌘[` es pane anterior); zoom de imágenes `⌘=` `⌘-` `⌘0` solo con un preview enfocado.
@@ -1269,14 +1326,16 @@ daemon), que acepta comandos de fuera de la app: `{ id, type, ... }` → `{ id, 
 Tipos: `list` (sesiones con workspace, agente y proyecto; además `status` —`working`, `question`, `idle`— y `title` vivo: el estado se infiere en el renderer, así que main le manda el pedido interno `statuses`, fuera de `TYPES`, y si la ventana no contesta en 1,5 s la lista sale sin ellos), `send { sessionId | title, text, submit? }`
 (`title` = nombre o badge del agente, del workspace o del proyecto, exacto sin mayúsculas; prefijo solo para ids; desde `mcp:*` nunca a shells ni a documentos, solo a agentes)
 (escribe a la PTY con `sanitizeForPty`; `submit` añade `\r`), `open { path }` (abre proyecto o, si
-es archivo, un editor), `browser { url, workspaceId? }` (pane navegador), `capture { sessionId?,
+es archivo, un editor; fuera de todo proyecto, abre antes su carpeta como proyecto), `browser { url, workspaceId? }` (pane navegador), `capture { sessionId?,
 url }` (captura de un navegador y ruta del PNG), `diff { workspaceId }` (abre la revisión),
 `focus { sessionId }` (entra al pane), `show { sessionId }` (pone el pane en pantalla sin mover el
 teclado), `todo { text }` (nueva tarea), `notify { title, body }`, y `page.<op>` (navegador manejado por
 un agente, §3.23; los resuelve main). `OMNI_SOCK` cambia la ruta del socket en main y en los clientes
 (pruebas con el omni instalado abierto: la ruta de un socket Unix no pasa de 104 caracteres).
 Main resuelve lo que es suyo (list, send) y el resto lo manda al renderer por el evento
-`app:command` (`{ id, type, args }`) y espera `app:commandResult` (`invoke` del renderer). Nunca
+`app:command` (`{ id, type, args }`) y espera `app:commandResult` (`invoke` del renderer). El renderer
+avisa con `control:ready` cuando ya escucha y tiene proyectos y sesiones cargados; hasta entonces (arranque,
+recarga, ventana nueva) main encola los comandos en vez de mandarlos a nadie. Nunca
 ejecuta comandos de shell. `app.sock` tiene permisos 600 y se borra al salir.
 
 **CLI `omni`** (`bin/omni.mjs`, publicado en `package.json` `bin`; `pnpm link --global` lo deja en el
@@ -1402,7 +1461,8 @@ el mismo material. Lo mismo que el panel Ports de Orca, en versión de teclado.
 
   `self` marca procesos de omni mismo (el CDP de dev), que no se detienen.
 
-**Detener (`ports:stop(pid, port)`).**
+**Detener (`ports:stop(pid, port)`).** Un túnel a un servidor (§3.26, fila con `forward`) no se mata: se
+deja de reenviar.
 1. Se vuelve a escanear: si el pid ya no escucha en ese puerto (pid reciclado), no se toca.
 2. SIGTERM al grupo del proceso, como ⌃C a un trabajo (cae `pnpm dev` con su hijo). Solo si el líder del
    grupo es él o un ancestro y en ese tramo no hay un shell, un agente (`claude`, `codex`…) ni omni. Si no,
@@ -1569,7 +1629,9 @@ conectado solo verifica la conexión compartida (sin eventos si sigue viva).
 `reviveRemote` conecta al host, y si su sesión dtach sigue viva (socket **y** proceso dtach vivo,
 `sessionCheckCommand`; un socket muerto tras reiniciar el VPS se borra) se engancha con el mismo id **sin
 escribir nada**; nunca dos revividos crean la misma sesión (ids en vuelo y re-chequeo antes de crear); si el host se reinició, abre otra y relanza el agente (Claude Code con `--resume` si su
-transcript está en el host). El arranque espera esto hasta 6 s; lo que tarda más (VPS lento o caído)
+transcript está en el host; OpenCode y Hermes con la misma consulta que en local, `opencodeResume` y
+`hermesResume`, solo que la base se lee con `python3` en solo lectura, `remoteSqlite`, porque muchos VPS no
+traen la CLI de SQLite; Codex arranca limpio). El arranque espera esto hasta 6 s; lo que tarda más (VPS lento o caído)
 sigue en segundo plano o al conectarse el host, y llega al renderer por `session:added`, que lo abre en
 su tab.
 
@@ -1586,6 +1648,34 @@ listar los puertos del host (Puertos solo ve los del Mac).
   `host:forwardPort` → `HostRegistry.forwardPort` → `SshTransport.forward` (`ssh -O forward -L
   127.0.0.1:<local>:localhost:<N>` por el ControlMaster: sin otra conexión). Usa el mismo puerto en el Mac
   si está libre; si no, otro y lo avisa. Reusa el túnel si sigue escuchando y lo cancela al desconectar.
+  "Libre" quiere decir que se puede escuchar en `127.0.0.1` y que nada contesta ni en IPv4 ni en `::1`:
+  macOS deja escuchar en `127.0.0.1` aunque un servidor local esté en `*` o solo en IPv6, y el túnel le
+  robaría el `localhost`. Un master nuevo (reconexión, despertar) olvida los túneles del anterior. Un clic
+  y el reenvío automático sobre el mismo puerto comparten la apertura (`forwarding`). Al salir de omni
+  `unforwardAll` cancela todos (con tope de 2 s): el master sigue vivo por `ControlPersist` para las
+  terminales del daemon, y sin esto los puertos del Mac quedarían tomados.
+- **Reenvío automático (`services/remote-ports.ts`, ajuste `autoForwardPorts`, encendido).** Como VS Code
+  Remote: no hace falta un `ssh -L` aparte para ver en el Mac lo que se levanta en el VPS.
+  - `RemotePortForwarder` mira solo los hosts conectados con terminales vivas (si no, cada pasada, que es
+    un cliente del master, le reiniciaría el `ControlPersist`). Pasa cada 3 s con la ventana enfocada y
+    cada 15 s sin foco.
+  - `REMOTE_PORTS_SCRIPT` lee `/proc/net/tcp{,6}` (en otro sistema, `lsof -u $(id -u)`). `parseRemotePorts`
+    se queda con lo que está en escucha, es de tu uid, se alcanza como `localhost` (`*` o loopback) y está
+    entre 1024 y el rango efímero del host. Ese corte deja fuera lo que el sistema asigna al azar (Claude
+    Code, VS Code Server, túneles de ssh) y deja los de desarrollo (3000, 4321, 5173, 8080).
+  - Lo que aparece se reenvía por `forwardPort`. Al abrirlo se averigua el proceso (`describePortScript`:
+    `ss -p`, `/proc/<pid>/cmdline` y `cwd`) para nombrar la fila. Lo que se apaga se cancela. Cada pasada
+    vuelve a pedir también los que ya figuran: `forwardPort` reusa un túnel vivo y reabre uno que murió
+    con un master que ssh relanzó por su cuenta (`ControlMaster=auto`). Cada cambio avisa con
+    `ports:changed` y Puertos se refresca sin esperar su sondeo. "Detener" se mira en vivo, no al empezar la pasada. Los túneles
+    hechos a mano (franja) no se tocan; los automáticos se cierran al apagar el ajuste o al quedarse el
+    host sin terminales.
+  - En Puertos (§3.24), `withForwards` parte la fila del proceso que escucha los túneles (el ControlMaster)
+    en una por túnel, con `forward: { hostId, host, remotePort }`. Nombre y carpeta son los del proceso del
+    host; la segunda línea dice el host (y su puerto si en el Mac cayó en otro). Id de fila `pid:puerto`.
+    Su `X X` es "dejar de reenviar": `ports:stop` sobre un túnel llama a `RemotePortForwarder.dismiss`,
+    nunca mata el proceso (sería el master, y con él todas las terminales del host). No vuelve a abrirse
+    mientras ese servidor siga arriba.
 - **Soltar archivos.** Sobre una terminal remota, los bytes suben a `~/.omni/drops/` del host
   (`file:uploadDrop`, mismo saneo y tope que `saveDropped`) y se pega esa ruta. Pegar una imagen
   (`⌘V`, o `⌃V` como en Claude Code) hace lo mismo con la del portapapeles del Mac (§ "Pegar una imagen").

@@ -116,7 +116,12 @@ export const usePorts = create<PortsState>((set, get) => {
         const focused = typeof document !== 'undefined' && document.hasFocus()
         if (open || (focused && ticks % (PORTS_IDLE_REFRESH_MS / PORTS_OPEN_REFRESH_MS) === 0)) void get().refresh()
       }, PORTS_OPEN_REFRESH_MS)
-      return () => clearInterval(timer)
+      // Un túnel que abrió o cerró el reenvío automático (§3.26) se ve ya, no en el próximo sondeo.
+      const off = omni.on('ports:changed', () => void get().refresh())
+      return () => {
+        clearInterval(timer)
+        off()
+      }
     },
 
     async refresh() {
@@ -214,7 +219,9 @@ export const usePorts = create<PortsState>((set, get) => {
       set((s) => ({ armed: null, stopping: { ...s.stopping, [id]: true } }))
       try {
         const r = await omni.invoke('ports:stop', p.pid, p.ports[0])
-        say(r.ok ? `Detenido :${p.ports[0]} ${p.name}${r.forced ? ' (forzado)' : ''}` : (r.error ?? `No se pudo detener :${p.ports[0]}`))
+        // Un túnel no se mata: se deja de reenviar y el servidor sigue corriendo en su host (§3.26).
+        const done = p.forward ? `Ya no se reenvía :${p.ports[0]} de ${p.forward.host}` : `Detenido :${p.ports[0]} ${p.name}${r.forced ? ' (forzado)' : ''}`
+        say(r.ok ? done : (r.error ?? `No se pudo detener :${p.ports[0]}`))
       } catch (e) {
         say(humanError(e, `No se pudo detener :${p.ports[0]}`))
       } finally {

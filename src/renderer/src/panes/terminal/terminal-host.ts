@@ -19,6 +19,7 @@ import { terminalFontFamily, type Settings } from '@shared/types'
 import type { PaneHandle } from '../types'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { openTerminalLink } from '@/store/links'
+import { parseOsc52 } from './osc52'
 
 /** Espera tras el último cambio de tamaño antes de avisar al PTY. */
 const RESIZE_SETTLE_MS = 80
@@ -37,6 +38,11 @@ interface Instance extends PaneHandle {
   queue: string[] | null
   /** El historial llegó antes del primer `fit`: el empujón de repintado se hace tras ese `fit`. */
   repaintPending: boolean
+  /**
+   * Se está escribiendo `session:history`: salida vieja. Mientras dure, sus efectos (OSC 52 al portapapeles,
+   * campana de atención) no se repiten: ya pasaron cuando la salida era nueva.
+   */
+  replaying: boolean
   /**
    * Renderer WebGL mientras la terminal está montada en un pane; `null` = pinta el renderer DOM.
    * Chromium limita los contextos WebGL vivos por ventana (unos 16) y, al pasarse, mata el más viejo:
@@ -97,7 +103,9 @@ function restoreHistory(inst: Instance, sessionId: string, early: string[]): voi
       fallback()
       return
     }
+    inst.replaying = true
     inst.term.write(history, () => {
+      inst.replaying = false
       if (!alive()) return
       done()
       if (inst.fitted) nudgeRepaint(inst, sessionId)
@@ -126,6 +134,8 @@ function buildTerminal(): Terminal {
     ...fontOptions(useSettings.getState().settings),
     scrollback: 5000,
     macOptionIsMeta: true,
+    // ⌥+arrastre selecciona aunque la TUI (Claude Code, vim) capture el mouse, como en iTerm2.
+    macOptionClickForcesSelection: true,
     theme: {
       background: '#050505',
       foreground: '#d4d4d4',
@@ -247,7 +257,20 @@ export function ensureTerminal(sessionId: string): Instance {
   })
   // Claude Code y Codex meten su propio símbolo al inicio del título; el icono ya lo pone omni.
   term.onTitleChange((title) => useSessions.getState().setTitle(sessionId, title.replace(/^[^\p{L}\p{N}]+/u, '')))
-  term.onBell(() => useSessions.getState().markAttention(sessionId))
+  const replaying = (): boolean => instances.get(sessionId)?.replaying === true
+  term.onBell(() => {
+    if (!replaying()) useSessions.getState().markAttention(sessionId)
+  })
+  // OSC 52: el programa copia al portapapeles (Claude Code al seleccionar con el mouse). Solo la terminal
+  // con el foco, que es donde el usuario está seleccionando: un proceso de fondo (o de un servidor) no
+  // pisa el portapapeles del Mac por su cuenta. Se marca como atendida siempre (`true`) para que xterm no
+  // la reenvíe a otro manejador.
+  term.parser.registerOscHandler(52, (data) => {
+    const focused = term.textarea !== undefined && term.textarea === document.activeElement
+    const text = replaying() || !focused ? null : parseOsc52(data)
+    if (text !== null) void omni.invoke('clipboard:writeText', text).catch((e: unknown) => console.warn('[omni] OSC 52: no se pudo copiar', e))
+    return true
+  })
   // Soltar archivos (una captura, un PDF) pega sus rutas como Terminal.app: Claude Code adjunta la imagen.
   el.addEventListener('dragover', (e) => {
     if (!e.dataTransfer?.types.includes('Files')) return
@@ -289,6 +312,7 @@ export function ensureTerminal(sessionId: string): Instance {
     fitted: false,
     queue: null,
     repaintPending: false,
+    replaying: false,
     webgl: null,
     focus: () => term.focus(),
     blur: () => term.blur(),

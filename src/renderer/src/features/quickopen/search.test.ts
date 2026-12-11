@@ -117,6 +117,14 @@ describe('pathQuery', () => {
     expect(pathQuery('/home/ana')).toBe('/home/ana')
     for (const q of ['', 'omni', '/src/app', '/Users', '~ana', ':cmd', '@claude']) expect(pathQuery(q)).toBeNull()
   })
+  it('limpia la ruta pegada: comillas, espacios escapados y file://', () => {
+    expect(pathQuery("'/Users/ana/Mi Dir/a.md'")).toBe('/Users/ana/Mi Dir/a.md')
+    expect(pathQuery(`'/Users/ana/it'\\''s.md'`)).toBe("/Users/ana/it's.md")
+    expect(pathQuery('"~/Mi Dir/"')).toBe('~/Mi Dir/')
+    expect(pathQuery('~/Mi\\ Dir/a.md')).toBe('~/Mi Dir/a.md')
+    expect(pathQuery('file:///Users/ana/Mi%20Dir/a.md')).toBe('/Users/ana/Mi Dir/a.md')
+    expect(pathQuery("'omni'")).toBeNull()
+  })
 })
 
 describe('completePath', () => {

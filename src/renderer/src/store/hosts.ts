@@ -115,7 +115,7 @@ export const useHosts = create<HostsState>((set, get) => ({
   sshConfig: () => omni.invoke('host:sshConfig'),
 
   suggest(place, input) {
-    return place.host ? omni.invoke('host:suggestPaths', place.host, input) : omni.invoke('project:suggestPaths', input)
+    return place.host ? omni.invoke('host:suggestPaths', place.host, input) : omni.invoke('project:suggestPaths', input).then((all) => all.filter((s) => s.kind === 'dir').map((s) => s.path))
   },
 
   startLocation(target) {

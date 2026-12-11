@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { SavedSession } from '@shared/daemon'
 import { claudeSessionUnder, readProcessTable, type ProcessTable } from '../../daemon/agent-session'
 import type { AgentDef, AgentId, SessionInfo, Workspace } from '@shared/types'
+import { shq } from '../hosts/shq'
 import type { CreateOptions, SessionBackend } from './session-backend'
 
 /**
@@ -129,9 +130,9 @@ export class ResumeResolver {
       case 'codex':
         return this.codex(saved, cwds, claimed)
       case 'opencode':
-        return this.opencode(saved, cwds, claimed)
+        return opencodeResume(this.sqlite, this.home, saved, cwds, claimed)
       case 'hermes':
-        return this.hermes(saved, cwds, claimed)
+        return hermesResume(this.sqlite, this.home, saved, cwds, claimed)
       default:
         return null
     }
@@ -167,49 +168,62 @@ export class ResumeResolver {
     return pickCandidate(candidates, cwds, saved.createdAt, claimed)
   }
 
-  private async opencode(saved: SavedSession, cwds: readonly string[], claimed: ReadonlySet<string>): Promise<string | null> {
-    const db = join(this.home, '.local', 'share', 'opencode', 'opencode.db')
-    if (!existsSync(db)) return null
-    if (saved.resumeId) {
-      const rows = await this.sqlite(db, `select id from session where id = ${sqlString(saved.resumeId)} and time_archived is null`)
-      return rows.length ? saved.resumeId : null
-    }
-    const rows = await this.sqlite(
-      db,
-      `select id, directory as cwd, time_created as at from session where parent_id is null and time_archived is null and directory in (${cwds.map(sqlString).join(',')}) and time_created >= ${Math.floor(saved.createdAt - LAUNCH_BEFORE_MS)} order by time_created`
-    )
-    return pickCandidate(rows.map(asCandidate).filter((c): c is Candidate => c !== null), cwds, saved.createdAt, claimed, true)
-  }
-
-  private async hermes(saved: SavedSession, cwds: readonly string[], claimed: ReadonlySet<string>): Promise<string | null> {
-    const db = join(this.home, '.hermes', 'state.db')
-    if (!existsSync(db)) return null
-    if (saved.resumeId) {
-      const rows = await this.sqlite(db, `select id from sessions where id = ${sqlString(saved.resumeId)}`)
-      return rows.length ? saved.resumeId : null
-    }
-    // La fila nace con el primer turno; la hora de lanzamiento va en el id (hora local).
-    const rows = await this.sqlite(db, `select id, cwd from sessions where parent_session_id is null and cwd in (${cwds.map(sqlString).join(',')})`)
-    const candidates: Candidate[] = []
-    for (const r of rows) {
-      const id = typeof r.id === 'string' ? r.id : null
-      const at = id ? hermesIdTime(id) : null
-      if (id && at !== null && typeof r.cwd === 'string') candidates.push({ id, cwd: r.cwd, at })
-    }
-    // Precisión de segundos en el id: se tolera un segundo más hacia atrás.
-    return pickCandidate(candidates, cwds, saved.createdAt - 1000, claimed)
-  }
-
-  private async sqlite(db: string, sql: string): Promise<Record<string, unknown>[]> {
+  /** SQLite local en solo lectura (`/usr/bin/sqlite3`, de macOS); sin base o con error, ninguna fila. */
+  private readonly sqlite: SqliteRows = async (db, sql) => {
+    if (!existsSync(db)) return []
     const r = await this.exec('/usr/bin/sqlite3', ['-readonly', '-json', `file:${db}?mode=ro`, sql])
-    if (r.code !== 0 || !r.stdout.trim()) return []
-    try {
-      const rows: unknown = JSON.parse(r.stdout)
-      return Array.isArray(rows) ? rows.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null) : []
-    } catch {
-      return []
-    }
+    return r.code === 0 ? parseRows(r.stdout) : []
   }
+}
+
+/**
+ * Consulta de solo lectura a una base SQLite (`db` absoluta o con `~`): filas como objetos. Sin base o con
+ * error, ninguna fila. Local o en un servidor (`remoteSqlite`): la regla de cada agente es la misma.
+ */
+type SqliteRows = (db: string, sql: string) => Promise<Record<string, unknown>[]>
+
+/** Filas del JSON que imprimen `sqlite3 -json` y `remoteSqlite`; cualquier otra cosa, ninguna. */
+function parseRows(stdout: string): Record<string, unknown>[] {
+  if (!stdout.trim()) return []
+  try {
+    const rows: unknown = JSON.parse(stdout)
+    return Array.isArray(rows) ? rows.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)) : []
+  } catch {
+    return []
+  }
+}
+
+/** Conversación de OpenCode a retomar (base `opencode.db` bajo `home`). La fila nace con el primer prompt: la ventana se abre hacia adelante. */
+async function opencodeResume(sqlite: SqliteRows, home: string, saved: SavedSession, cwds: readonly string[], claimed: ReadonlySet<string>): Promise<string | null> {
+  const db = join(home, '.local', 'share', 'opencode', 'opencode.db')
+  if (saved.resumeId) {
+    const rows = await sqlite(db, `select id from session where id = ${sqlString(saved.resumeId)} and time_archived is null`)
+    return rows.length ? saved.resumeId : null
+  }
+  const rows = await sqlite(
+    db,
+    `select id, directory as cwd, time_created as at from session where parent_id is null and time_archived is null and directory in (${cwds.map(sqlString).join(',')}) and time_created >= ${Math.floor(saved.createdAt - LAUNCH_BEFORE_MS)} order by time_created`
+  )
+  return pickCandidate(rows.map(asCandidate).filter((c): c is Candidate => c !== null), cwds, saved.createdAt, claimed, true)
+}
+
+/** Conversación de Hermes a retomar (base `state.db` bajo `home`). */
+async function hermesResume(sqlite: SqliteRows, home: string, saved: SavedSession, cwds: readonly string[], claimed: ReadonlySet<string>): Promise<string | null> {
+  const db = join(home, '.hermes', 'state.db')
+  if (saved.resumeId) {
+    const rows = await sqlite(db, `select id from sessions where id = ${sqlString(saved.resumeId)}`)
+    return rows.length ? saved.resumeId : null
+  }
+  // La fila nace con el primer turno; la hora de lanzamiento va en el id (hora local).
+  const rows = await sqlite(db, `select id, cwd from sessions where parent_session_id is null and cwd in (${cwds.map(sqlString).join(',')})`)
+  const candidates: Candidate[] = []
+  for (const r of rows) {
+    const id = typeof r.id === 'string' ? r.id : null
+    const at = id ? hermesIdTime(id) : null
+    if (id && at !== null && typeof r.cwd === 'string') candidates.push({ id, cwd: r.cwd, at })
+  }
+  // Precisión de segundos en el id: se tolera un segundo más hacia atrás.
+  return pickCandidate(candidates, cwds, saved.createdAt - 1000, claimed)
 }
 
 function asCandidate(r: Record<string, unknown>): Candidate | null {
@@ -417,7 +431,7 @@ export async function reviveSessions(deps: ReviveDeps): Promise<ReviveResult> {
 /** Lo que `reviveRemote` necesita del registro de hosts. */
 export interface RemoteHosts {
   /** Conectado o conectar ahora; lanza con un error humano si no se puede. */
-  ensure(hostId: string): Promise<{ transport: { run(cmdline: string, opts?: { timeoutMs?: number }): Promise<{ code: number | null }> } }>
+  ensure(hostId: string): Promise<{ transport: { run(cmdline: string, opts?: { timeoutMs?: number }): Promise<{ code: number | null; stdout?: Buffer | string }> } }>
   hasSession(hostId: string, sessionId: string): Promise<boolean>
   terminalSpawn(hostId: string, sessionId: string, cwd: string): Promise<{ file: string; args: string[]; reconnect: boolean }>
 }
@@ -431,6 +445,58 @@ export interface RemoteReviveDeps {
   /** Solo las de este host (al reconectarse uno); sin él, todas. */
   hostId?: string
   log?: (message: string) => void
+}
+
+/**
+ * Lector de SQLite del servidor para `SqliteRows`: Python y no la CLI `sqlite3`, que muchos VPS no traen
+ * (`python3` y su módulo `sqlite3` sí). Abre en solo lectura, expande `~` allá; sin base imprime `[]`.
+ * Ruta y SQL viajan como argumentos entre comillas, nunca dentro del script.
+ */
+const REMOTE_SQLITE_SCRIPT = [
+  'import json, os, sqlite3, sys',
+  'p = os.path.expanduser(sys.argv[1])',
+  'rows = []',
+  'if os.path.exists(p):',
+  "    c = sqlite3.connect('file:' + p + '?mode=ro', uri=True)",
+  '    c.row_factory = sqlite3.Row',
+  '    rows = [dict(r) for r in c.execute(sys.argv[2])]',
+  'print(json.dumps(rows))'
+].join('\n')
+
+/** Comando del servidor que imprime en JSON las filas de `sql` sobre `db`. Exportada para tests. */
+export function remoteSqliteCommand(db: string, sql: string): string {
+  return `python3 -c ${shq(REMOTE_SQLITE_SCRIPT)} ${shq(db)} ${shq(sql)}`
+}
+
+/** `SqliteRows` sobre el `run` de un host; sin `python3` o con error, ninguna fila (el agente arranca limpio). */
+function remoteSqlite(run: RemoteRun): SqliteRows {
+  return async (db, sql) => {
+    const r = await run(remoteSqliteCommand(db, sql), { timeoutMs: 10_000 })
+    return r.code === 0 ? parseRows(String(r.stdout ?? '')) : []
+  }
+}
+
+/** `transport.run` de un host, tal como lo usa `reviveRemote`. */
+type RemoteRun = (cmdline: string, opts?: { timeoutMs?: number }) => Promise<{ code: number | null; stdout?: Buffer | string }>
+
+/**
+ * Conversación a retomar en el host para una sesión remota cuyo proceso murió, con la misma regla que en
+ * local: Claude Code por su transcript; OpenCode y Hermes por su base. Codex (rollouts en carpetas por
+ * fecha) se relanza limpio. Un fallo al consultar también es `null`: el agente arranca limpio, nunca se traba.
+ */
+async function findRemoteResume(run: RemoteRun, saved: SavedSession, claimed: ReadonlySet<string>): Promise<string | null> {
+  if (saved.resumeId && claimed.has(saved.resumeId)) return null
+  try {
+    if (saved.agent === 'claude') {
+      return saved.resumeId && (await run(claudeTranscriptCheck(saved.cwd, saved.resumeId), { timeoutMs: 10_000 })).code === 0 ? saved.resumeId : null
+    }
+    // shortcut: en el servidor no se resuelve el realpath de la carpeta (en local sí, `cwdVariants`); una carpeta por symlink no casa.
+    if (saved.agent === 'opencode') return await opencodeResume(remoteSqlite(run), '~', saved, [saved.cwd], claimed)
+    if (saved.agent === 'hermes') return await hermesResume(remoteSqlite(run), '~', saved, [saved.cwd], claimed)
+  } catch {
+    // Host que se cae a mitad: se relanza limpio y el próximo `connected` no lo repite (la sesión ya existe).
+  }
+  return null
 }
 
 /** Comando remoto que dice si existe el transcript de Claude Code de esa conversación en el host. Exportada para tests. */
@@ -456,7 +522,10 @@ const reviving = new Set<string>()
 export async function reviveRemote(deps: RemoteReviveDeps): Promise<ReviveResult> {
   const log = deps.log ?? ((m: string) => console.log(`[omni] ${m}`))
   const result: ReviveResult = { sessions: [], resumed: 0 }
-  const live = new Set((await deps.backend.list()).map((s) => s.id))
+  const current = await deps.backend.list()
+  const live = new Set(current.map((s) => s.id))
+  // Conversaciones ya en uso: dos terminales nunca retoman la misma (como en `reviveSessions`).
+  const claimed = new Set(current.flatMap((s) => (s.resumeId ? [s.resumeId] : [])))
   const orphans = (await deps.backend.orphans()).filter((o) => !live.has(o.id) && deps.workspace(o.workspaceId)?.host !== undefined)
   const mine = deps.hostId ? orphans.filter((o) => deps.workspace(o.workspaceId)?.host === deps.hostId) : orphans
   if (mine.length === 0) return result
@@ -487,7 +556,8 @@ export async function reviveRemote(deps: RemoteReviveDeps): Promise<ReviveResult
       let opts: CreateOptions = { id: saved.id, command: null, resumeId: saved.resumeId, restored: true, restoreScreen: false, spawn }
       let resumed = alive
       if (!alive) {
-        const found = agent.id === 'claude' && saved.resumeId && (await conn.transport.run(claudeTranscriptCheck(saved.cwd, saved.resumeId), { timeoutMs: 10_000 })).code === 0 ? saved.resumeId : null
+        const found = await findRemoteResume((cmd, o) => conn.transport.run(cmd, o), saved, claimed)
+        if (found) claimed.add(found)
         const plan = resumeCommand(agent, found, saved)
         opts = { ...opts, command: plan.command, resumeId: plan.resumeId, restoreScreen: true }
         resumed = found !== null

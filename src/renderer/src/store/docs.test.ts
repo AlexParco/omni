@@ -174,3 +174,32 @@ describe('diálogo de ruta', () => {
     expect(useLayout.getState().tabs[0].root.kind).toBe('split')
   })
 })
+
+describe('openAnywhere', () => {
+  const openProjectPath = vi.fn()
+  beforeEach(() => {
+    openProjectPath.mockReset()
+    openProjectPath.mockImplementation((path: string) => Promise.resolve({ project: { id: 'p9' }, workspace: { ...ws, id: 'w9', path } }))
+    invoke.mockImplementation((_c: string, workspaceId: string, path: string, kind: SessionInfo['agent']) => Promise.resolve({ ...doc('d1', path, kind), workspaceId }))
+    useSessions.setState({ openProjectPath })
+  })
+
+  it('dentro de un proyecto lo usa; el tipo de pane sale de la extensión', async () => {
+    await useDocs.getState().openAnywhere('/repo/README.md', 'tab')
+    expect(invoke).toHaveBeenCalledWith('doc:open', 'w1', '/repo/README.md', 'preview')
+    expect(openProjectPath).not.toHaveBeenCalled()
+  })
+
+  it('fuera de todo proyecto abre antes su carpeta; una ruta igual en un servidor no cuenta', async () => {
+    useSessions.setState({ workspaces: [ws, { ...ws, id: 'r1', path: '/Users/ana/logs', host: 'vps' }], currentWorkspaceId: 'r1' })
+    const info = await useDocs.getState().openAnywhere('/Users/ana/logs/a.txt', 'tab')
+    expect(openProjectPath).toHaveBeenCalledWith('/Users/ana/logs')
+    expect(info.workspaceId).toBe('w9')
+    expect(invoke).toHaveBeenCalledWith('doc:open', 'w9', '/Users/ana/logs/a.txt', 'editor')
+  })
+
+  it('suelto en el home: se rechaza, no registra el home entero', async () => {
+    await expect(useDocs.getState().openAnywhere('/Users/ana/a.txt', 'tab')).rejects.toThrow('suelto en tu carpeta de usuario')
+    expect(openProjectPath).not.toHaveBeenCalled()
+  })
+})

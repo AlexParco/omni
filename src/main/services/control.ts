@@ -158,7 +158,7 @@ export function validateCommand(type: ControlCommandType, args: Args): Validated
 export function sanitizeFrom(raw: unknown): string {
   if (typeof raw !== 'string') return 'cli'
   const clean = raw.trim()
-  return /^(cli|mcp:[\w.-]{1,40})$/.test(clean) ? clean : 'cli'
+  return /^(cli|finder|mcp:[\w.-]{1,40})$/.test(clean) ? clean : 'cli'
 }
 
 export type Found = { ok: true; entry: SessionEntry } | { ok: false; error: string }

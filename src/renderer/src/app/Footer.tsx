@@ -13,6 +13,7 @@ import { StatusBar } from './TitleBar'
 /** Qué comandos resume cada hint; las teclas salen del keymap vigente, nunca a mano. */
 const HINTS: Record<Layer, Array<{ commands: string[]; label: string }>> = {
   global: [],
+  markdown: [],
   worktrees: [
     { commands: ['worktrees.next', 'worktrees.prev'], label: 'moverse' },
     { commands: ['worktrees.enter'], label: 'revisar' },

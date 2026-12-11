@@ -78,7 +78,9 @@ export function sanitize(input: Record<string, unknown>): Settings {
   const terminalScrollSpeed = TERMINAL_SCROLL_SPEEDS.find((v) => v === input.terminalScrollSpeed) ?? DEFAULT_SETTINGS.terminalScrollSpeed
   const reviveSessions = typeof input.reviveSessions === 'boolean' ? input.reviveSessions : DEFAULT_SETTINGS.reviveSessions
   const openAtLogin = typeof input.openAtLogin === 'boolean' ? input.openAtLogin : DEFAULT_SETTINGS.openAtLogin
-  return { prefix, terminalFontSize, keys, notifications, terminalFont, terminalLineHeight, terminalFontWeight, terminalScrollSpeed, reviveSessions, openAtLogin }
+  const skipPermissions = typeof input.skipPermissions === 'boolean' ? input.skipPermissions : DEFAULT_SETTINGS.skipPermissions
+  const autoForwardPorts = typeof input.autoForwardPorts === 'boolean' ? input.autoForwardPorts : DEFAULT_SETTINGS.autoForwardPorts
+  return { prefix, terminalFontSize, keys, notifications, terminalFont, terminalLineHeight, terminalFontWeight, terminalScrollSpeed, reviveSessions, openAtLogin, skipPermissions, autoForwardPorts }
 }
 
 export const SETTINGS_LIMITS = { fontMin: FONT_MIN, fontMax: FONT_MAX, prefixPattern: PREFIX_RE } as const

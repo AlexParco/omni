@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import type { Capture, ControlCommand, ControlResult, SessionInfo, SessionLiveStatus } from '@shared/types'
 import { omni } from '@/lib/omni'
-import { workspaceOfPath } from '@/panes/editor/editor-logic'
 import { useBrowser } from './browser'
 import { CONTROL_NOTICE_MS, docKindFor, humanError, noticeText, parseArgs, sameUrl, type ControlArgs } from './control-logic'
 import { useDocs } from './docs'
@@ -119,14 +118,10 @@ function whenVisible(): Promise<void> {
 async function openPath(a: Extract<ControlArgs, { type: 'open' }>, from: string): Promise<unknown> {
   if (a.kind === 'file') {
     // Un archivo se abre en el workspace que lo contiene (§3.19): editor, o vista previa si es Markdown, imagen o PDF.
-    const ws = workspaceOfPath(sessions().workspaces, a.path, sessions().currentWorkspaceId)
-    if (!ws) throw new Error(`El archivo no está dentro de ningún proyecto abierto: ${a.path}`)
-    const kind = docKindFor(a.path)
-    const info = await useDocs.getState().open(ws.id, a.path, kind, 'tab')
-    if (!info) throw new Error(`No se pudo abrir ${a.path}`)
+    const info = await useDocs.getState().openAnywhere(a.path, 'tab')
     showPane(info.id)
     browser().notify(info.id, noticeText(from))
-    return { sessionId: info.id, workspaceId: ws.id, kind }
+    return { sessionId: info.id, workspaceId: info.workspaceId, kind: info.agent }
   }
   // El workspace recién abierto pasa a ser el actual; si ya tenía un tab, se muestra.
   const { project, workspace } = await sessions().openProjectPath(a.path)

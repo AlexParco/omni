@@ -192,6 +192,14 @@ export const DEFAULT_BINDINGS: readonly Binding[] = [
   b('broadcast', 'escape', 'broadcast.back'),
 
   /* ---- árbol del editor (ARCHITECTURE §3.19): teclas sueltas con el foco en `.editor__tree` ---- */
+  /* ---- markdown (§3.20): con el foco en el Markdown editable; lo que no está aquí lo atiende TipTap ---- */
+  b('markdown', 'cmd+b', 'markdown.bold'),
+  b('markdown', 'cmd+i', 'markdown.italic'),
+  b('markdown', 'cmd+e', 'markdown.code'),
+  b('markdown', 'cmd+shift+x', 'markdown.strike'),
+  b('markdown', 'cmd+shift+8', 'markdown.bulletList'),
+  b('markdown', 'cmd+shift+9', 'markdown.taskList'),
+  b('markdown', 'cmd+alt+c', 'markdown.codeBlock'),
   b('editorTree', 'j', 'editor.tree.next'),
   b('editorTree', 'down', 'editor.tree.next'),
   b('editorTree', 'k', 'editor.tree.prev'),
@@ -233,11 +241,14 @@ export function applyKeybindings(settings: Settings, km: Keymap = keymap): void 
 /**
  * Qué chords admite cada capa. `global` vale con cualquier foco, así que exige ⌘ para no robarle
  * teclas a la terminal; `list`, `terminal` y las capas de vista son teclas sueltas y ⌘ ahí chocaría con lo global.
+ * `markdown` es la excepción: está dentro de un campo de texto, donde las teclas sueltas escriben, y por eso
+ * lleva ⌘ y le gana a lo global solo ahí.
  */
 export function validateChordFor(layer: Layer, chord: Chord): string | null {
   const { mods: parts, key } = splitChord(normalizeChord(chord))
   if (key === 'escape') return 'Esc cancela la captura; no se puede asignar'
-  if (layer === 'global' && !parts.includes('cmd')) return 'Los atajos globales llevan ⌘'
-  if (layer !== 'global' && parts.includes('cmd')) return '⌘ es solo para los atajos globales'
+  const withCmd = layer === 'global' || layer === 'markdown'
+  if (withCmd && !parts.includes('cmd')) return layer === 'global' ? 'Los atajos globales llevan ⌘' : 'Dentro del texto los atajos llevan ⌘'
+  if (!withCmd && parts.includes('cmd')) return '⌘ es solo para los atajos globales'
   return null
 }

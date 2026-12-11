@@ -14,6 +14,7 @@ import { useDocs } from '@/store/docs'
 import { useControl } from '@/store/control'
 import { humanError } from '@/store/control-logic'
 import { activeTabOf, focusedSessionId, leaves, tabsOf, useLayout, type Dir } from '@/store/layout'
+import { richEditorOf, type RichFormat } from '@/panes/preview/preview-host'
 import { usePreview } from '@/store/preview'
 import { useQuickOpen } from '@/store/quickopen'
 import { cursorAnchor, cursorFilePath, reviewTargetId, useReview } from '@/store/review'
@@ -166,6 +167,19 @@ const focusedAgent = (): AgentId | undefined => sessions().sessions.find((s) => 
 const previewFocused = (): boolean => focusedAgent() === 'preview'
 /** El pane con foco es un documento (editor o vista previa): ahí vale alternar entre los dos. */
 const docFocused = (): boolean => previewFocused() || focusedAgent() === 'editor'
+/** El pane con foco es un Markdown editable (§3.20): ahí valen los comandos `markdown.*`. */
+const richEditable = (): boolean => previewFocused() && preview().docs[browserId()]?.editable === true
+/** Formatos del Markdown editable, con su título en la paleta; sus atajos están en la capa `markdown`. */
+const MARKDOWN_FORMATS: Array<[RichFormat, string]> = [
+  ['bold', 'Negrita'],
+  ['italic', 'Cursiva'],
+  ['code', 'Código en línea'],
+  ['strike', 'Tachado'],
+  ['heading', 'Título'],
+  ['bulletList', 'Lista'],
+  ['taskList', 'Lista de tareas'],
+  ['codeBlock', 'Bloque de código']
+]
 /** La vista previa con foco muestra una imagen (zoom). */
 const previewImageFocused = (): boolean => previewFocused() && preview().docs[browserId()]?.kind === 'image'
 
@@ -219,13 +233,18 @@ function killWithConfirm(ids: string[]): void {
   ui().openOverlay('confirmKill')
 }
 
-/** Crea la sesión y la coloca según el destino pedido (tab nuevo o split del pane con foco). `yolo` agrega la flag de sin permisos del agente. */
+/**
+ * Crea la sesión y la coloca según el destino pedido (tab nuevo o split del pane con foco). `yolo` agrega la
+ * flag de sin permisos del agente. Un navegador abre la URL que se pegó en el launcher (`ui.launchUrl`).
+ */
 async function launch(agent: AgentId, target: LaunchTarget = ui().launchTarget, mode: LaunchMode = ui().launchMode): Promise<void> {
   // Tarea que esperaba a este agente (⏎ en el widget To-do) y worktree en espera (§3.15): se toman antes
   // de cerrar el launcher, que es lo que los cancela.
   const pending = todos().takePendingLaunch()
   const worktree = worktrees().takePendingLaunch()
   const inNewWorktree = worktrees().takeLaunchInNew()
+  // URL pegada en el launcher: se toma antes de cerrarlo, que la limpia.
+  const url = agent === 'browser' ? ui().launchUrl : null
   // ⇧⏎: el worktree `<badge>-<n>` se crea antes de cerrar el launcher; si el proyecto no es repo git, main
   // devuelve error y el agente se lanza normal, con el motivo en la franja de su pane.
   let noWorktree: string | null = null
@@ -241,17 +260,21 @@ async function launch(agent: AgentId, target: LaunchTarget = ui().launchTarget, 
   }
   ui().closeOverlay()
   ui().setLaunchTarget('tab')
-  ui().setLaunchMode('normal')
-  const flag = mode === 'yolo' ? SKIP_PERMISSIONS[agent] : undefined
+  ui().setLaunchMode('default')
+  const flag = SKIP_PERMISSIONS[agent]
+  // Sin modo forzado, `create` aplica el ajuste; `ask` lanza sin flag aunque el ajuste esté encendido.
+  const args = mode === 'yolo' && flag ? [flag] : mode === 'ask' ? [] : undefined
   // La sesión de una tarea nace en el workspace de su proyecto, aunque el foco haya movido el actual entretanto.
   if (pending) sessions().setWorkspace(pending.workspaceId)
   if (worktree) sessions().setWorkspace(worktree.workspaceId)
-  const info = await sessions().create(agent, flag ? [flag] : undefined)
+  const info = await sessions().create(agent, args)
   if (!info) return
   if (pending) todos().linkLaunched(pending.todoId, info)
   if (worktree) worktrees().linkLaunched(worktree, info)
   if (target === 'tab') layout().openTab(info.workspaceId, info.id)
   else layout().split(info.workspaceId, target === 'split-right' ? 'row' : 'col', info.id)
+  // Antes de enfocar: con la URL puesta el navegador ya no está en blanco y el teclado va a la página, no a la barra.
+  if (url) void browser().navigate(info.id, url)
   focusTerminal()
   if (noWorktree) browser().notify(info.id, `Sin worktree: ${noWorktree}`)
 }
@@ -1053,6 +1076,7 @@ export function registerAppCommands(): () => void {
     { id: 'browser.settings', title: 'Ajustes del navegador', group: 'Navegador', when: browserFocused, run: () => browser().openSettings(browserId()) },
 
     /* ---- vista previa (ARCHITECTURE §3.20) ---- */
+    ...MARKDOWN_FORMATS.map(([format, title]) => ({ id: `markdown.${format}`, title, group: 'Markdown', when: richEditable, run: () => richEditorOf(browserId())?.format(format) })),
     { id: 'preview.toggle', title: 'Cambiar entre editor y vista previa', group: 'Vista previa', when: docFocused, run: () => preview().toggle(browserId()) },
     { id: 'preview.back', title: 'Atrás en la vista previa', group: 'Vista previa', when: () => previewFocused() && (preview().docs[browserId()]?.history.length ?? 0) > 0, run: () => preview().back(browserId()) },
     { id: 'preview.zoomIn', title: 'Acercar la imagen', group: 'Vista previa', when: previewImageFocused, run: () => preview().zoomIn(browserId()) },

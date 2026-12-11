@@ -4,6 +4,7 @@ import { useLayout, type LayoutNode, type Tab } from './layout'
 import { useUi } from './ui'
 import {
   STATUS_LABEL,
+  launchArgs,
   AGENT_LAUNCH_GRACE_MS,
   hasBell,
   agentExited,
@@ -1022,5 +1023,36 @@ describe('setTitle · línea de comando del agente', () => {
     expect(useSessions.getState().titles.x).toBe('bug-prd')
     useSessions.getState().setTitle('x', 'otro tema')
     expect(useSessions.getState().titles.x).toBe('otro tema')
+  })
+})
+
+describe('launchArgs', () => {
+  it('sin pedido: la flag del agente solo con el ajuste encendido', () => {
+    expect(launchArgs('claude', undefined, true)).toEqual(['--dangerously-skip-permissions'])
+    expect(launchArgs('codex', undefined, true)).toEqual(['--full-auto'])
+    expect(launchArgs('claude', undefined, false)).toBeUndefined()
+  })
+
+  it('agentes sin flag (shell, navegador) se lanzan igual', () => {
+    expect(launchArgs('shell', undefined, true)).toBeUndefined()
+    expect(launchArgs('browser', undefined, true)).toBeUndefined()
+  })
+
+  it('un pedido explícito manda sobre el ajuste (⌥⏎ pidiendo permisos es `[]`)', () => {
+    expect(launchArgs('claude', [], true)).toEqual([])
+    expect(launchArgs('claude', ['--dangerously-skip-permissions'], false)).toEqual(['--dangerously-skip-permissions'])
+  })
+})
+
+describe('mostrar ocultos', () => {
+  it('se apaga solo cuando ya no queda ningún proyecto oculto, pero no antes de cargar', () => {
+    const hidden = { id: 'p1', name: 'a', locations: [], hidden: true as const }
+    useUi.setState({ showHidden: true })
+    useSessions.setState({ ready: false, projects: [] })
+    expect(useUi.getState().showHidden).toBe(true)
+    useSessions.setState({ ready: true, projects: [hidden] })
+    expect(useUi.getState().showHidden).toBe(true)
+    useSessions.setState({ projects: [{ id: 'p1', name: 'a', locations: [] }] })
+    expect(useUi.getState().showHidden).toBe(false)
   })
 })

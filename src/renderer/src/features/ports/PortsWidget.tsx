@@ -121,9 +121,11 @@ export function PortsWidget(): JSX.Element {
     const extra = extraPorts(p)
     const isArmed = armed === id
     const isStopping = stopping[id] === true
-    const second = isStopping ? 'Deteniendo' : isArmed ? 'X otra vez para detener' : [place, extra].filter(Boolean).join(' · ')
+    const tunnel = p.forward
+    const second = isStopping ? (tunnel ? 'Cerrando el túnel' : 'Deteniendo') : isArmed ? (tunnel ? 'X otra vez para dejar de reenviar' : 'X otra vez para detener') : [place, extra].filter(Boolean).join(' · ')
     const where = loopbackOnly(p) ? 'solo esta máquina' : 'visible en la red'
-    const title = `${portUrl(p)} · ${p.command}${p.cwd && p.cwd !== '/' ? `\n${p.cwd}` : ''}\npid ${p.pid} · ${where}${agent ? ` · lanzado desde ${agent.name}` : ''}`
+    const origin = tunnel ? `\nreenviado desde ${tunnel.host}:${tunnel.remotePort}` : `\npid ${p.pid} · ${where}${agent ? ` · lanzado desde ${agent.name}` : ''}`
+    const title = `${portUrl(p)} · ${p.command}${p.cwd && p.cwd !== '/' ? `\n${p.cwd}` : ''}${origin}`
     return (
       <Row key={id} id={domId(id)} multiline cursor={cursor === id} status={isArmed || isStopping ? 'stopping' : undefined} title={title} onClick={() => actions().setCursor(id)} onDoubleClick={() => void actions().open(id)}>
         <span className="ports__port">{p.ports[0]}</span>
@@ -152,7 +154,7 @@ export function PortsWidget(): JSX.Element {
             </IconButton>
           )}
           {!p.self && (
-            <IconButton label={isArmed ? 'Confirmar: detener (X)' : 'Detener (X dos veces)'} onClick={() => void actions().stop(id)}>
+            <IconButton label={tunnel ? (isArmed ? 'Confirmar: dejar de reenviar (X)' : 'Dejar de reenviar (X dos veces)') : isArmed ? 'Confirmar: detener (X)' : 'Detener (X dos veces)'} onClick={() => void actions().stop(id)}>
               <CircleStop {...ICON_SM} />
             </IconButton>
           )}

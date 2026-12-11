@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { externalUrl, normalizeUrl } from './url'
+import { externalUrl, launcherUrl, normalizeUrl } from './url'
 
 describe('normalizeUrl', () => {
   it('vacío o solo espacios → about:blank', () => {
@@ -53,5 +53,22 @@ describe('externalUrl', () => {
     expect(() => externalUrl('omni-file://w1/a.md')).toThrow(/http\(s\)/)
     expect(() => externalUrl('example.com')).toThrow(/no es una URL válida/)
     expect(() => externalUrl('')).toThrow(/no es una URL válida/)
+  })
+})
+
+describe('launcherUrl', () => {
+  it('reconoce URLs completas, hosts de desarrollo y dominios sueltos', () => {
+    expect(launcherUrl(' http://127.0.0.1:5173/ ')).toBe('http://127.0.0.1:5173/')
+    expect(launcherUrl('https://example.com/a?b=1')).toBe('https://example.com/a?b=1')
+    expect(launcherUrl('localhost:3000')).toBe('http://localhost:3000')
+    expect(launcherUrl('example.com')).toBe('https://example.com')
+  })
+
+  it('el texto de filtro normal no es una URL', () => {
+    expect(launcherUrl('')).toBeNull()
+    expect(launcherUrl('claude')).toBeNull()
+    expect(launcherUrl('nueva terminal')).toBeNull()
+    expect(launcherUrl('http://a b')).toBeNull()
+    expect(launcherUrl('javascript:alert(1)')).toBeNull()
   })
 })

@@ -1,4 +1,4 @@
-import type { HostStatus, RemoteHost, SshConfigHost, AgentDef, AppState, Broadcast, BrowserElement, CodeDiagnostic, ControlCommand, ControlResult, WhisperStatus, BrowserProfile, BrowserState, Capture, CookieImportResult, CookieImportSource, CostSummary, DocKind, ElementHint, FileHit, FolderCandidate, ForwardedKey, IssueInfo, ListeningProcess, LspServerInfo, PortStopResult, NotifyKind, NotifyTestResult, Project, Rect, ReviveSummary, SessionCreateInput, SessionInfo, Settings, Todo, TreeEntry, UsageReport, ViewportPreset, Workspace, WorkspaceDiff, WorktreeStatus } from './types'
+import type { HostStatus, RemoteHost, SshConfigHost, AgentDef, AppState, Broadcast, BrowserElement, CodeDiagnostic, ControlCommand, ControlResult, WhisperStatus, BrowserProfile, BrowserState, Capture, CookieImportResult, CookieImportSource, CostSummary, DocKind, ElementHint, FileHit, FolderCandidate, ForwardedKey, IssueInfo, ListeningProcess, LspServerInfo, PathSuggestion, PortStopResult, NotifyKind, NotifyTestResult, Project, Rect, ReviveSummary, SessionCreateInput, SessionInfo, Settings, Todo, TreeEntry, UsageReport, ViewportPreset, Workspace, WorkspaceDiff, WorktreeStatus } from './types'
 
 /**
  * Contrato IPC único. Todo canal se declara aquí con sus tipos; main, preload y
@@ -15,8 +15,8 @@ export interface IpcInvokeMap {
   'project:remove': { req: [id: string]; res: { keptWorktrees: string[] } }
   /** Abre un proyecto por ruta, sin diálogo (quick open, CLI, pruebas); si ya existe devuelve el mismo. */
   'project:addPath': { req: [path: string]; res: { project: Project; workspace: Workspace } }
-  /** Carpetas que empiezan por lo escrito (`~/priv` → `~/private`), para abrir un proyecto por ruta desde el quick open; solo dentro del home. */
-  'project:suggestPaths': { req: [input: string]; res: string[] }
+  /** Carpetas y archivos que empiezan por lo escrito (`~/priv` → `~/private`), para abrirlos por ruta desde el quick open; solo dentro del home. */
+  'project:suggestPaths': { req: [input: string]; res: PathSuggestion[] }
   /** Oculta o muestra el proyecto en el sidebar (§3.5c); sus sesiones no se tocan. */
   'project:setHidden': { req: [projectId: string, hidden: boolean]; res: void }
   /** Subcarpetas de una ubicación de este Mac (hasta dos niveles) que se pueden registrar; los subproyectos (con manifiesto) primero. */
@@ -170,6 +170,8 @@ export interface IpcInvokeMap {
   'file:uploadDrop': { req: [workspaceId: string, name: string, data: Uint8Array]; res: string }
   /** Imagen del portapapeles del Mac como PNG, o `null` si no hay (⌃V en una terminal remota: el agente del VPS no ve este portapapeles). */
   'clipboard:readImage': { req: []; res: Uint8Array | null }
+  /** Copia texto al portapapeles del Mac desde main (OSC 52 de una terminal: no depende del foco de la ventana). */
+  'clipboard:writeText': { req: [text: string]; res: void }
   'file:reveal': { req: [path: string]; res: void }
   /** Abre el archivo con la app por defecto del sistema. */
   'file:open': { req: [path: string]; res: void }
@@ -222,6 +224,11 @@ export interface IpcInvokeMap {
 
 /** renderer → main, sin respuesta (ipcMain.on / ipcRenderer.send). */
 export interface IpcSendMap {
+  /**
+   * El renderer ya escucha `app:command` (§3.21). Hasta que lo diga (arranque, recarga, ventana nueva)
+   * main encola los comandos del socket de control en vez de mandarlos a nadie.
+   */
+  'control:ready': []
   /** Muestra la ruta en el Finder. */
   'app:reveal': [path: string]
   'session:write': [id: string, data: string]
@@ -271,6 +278,8 @@ export interface IpcEventMap {
   'worktree:changed': [workspaceId: string | null]
   /** Cambió el costo acumulado del día. */
   'cost:changed': [summary: CostSummary]
+  /** El reenvío automático abrió o cerró un túnel (§3.26): Puertos se refresca sin esperar a su sondeo. */
+  'ports:changed': []
   /** Un archivo vigilado cambió en disco (`mtime` nuevo). */
   'file:changed': [workspaceId: string, path: string, mtime: number]
   /** Cambió el estado de la conexión a un host (§3.26). */

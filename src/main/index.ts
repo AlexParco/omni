@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, powerMonitor, protocol } from 'electron'
+import { app, BrowserWindow, dialog, powerMonitor, protocol } from 'electron'
 import type { ReviveSummary, Workspace } from '@shared/types'
 import { BUILD_STAMP } from '../daemon/build'
 import { registerIpc } from './ipc'
@@ -19,6 +19,7 @@ import { BranchCache, GitService } from './services/git'
 import { ProfileStore } from './services/profiles'
 import { ProjectStore } from './services/projects'
 import { HostRegistry } from './services/host-registry'
+import { RemotePortForwarder } from './services/remote-ports'
 import { HostStore } from './services/hosts'
 import { PtyManager } from './services/pty'
 import { currentClaudeChats, remoteRecovery, reviveRemote, reviveSessions } from './services/revive'
@@ -116,6 +117,18 @@ const cost = new CostTracker({
   },
   isFocused: () => getMainWindow()?.isFocused() ?? false
 })
+// Reenvío automático de puertos (§3.26): solo hosts conectados con terminales vivas, para no mantener
+// abierta una conexión ociosa (cada pasada es un cliente del ControlMaster y le reinicia el ControlPersist).
+const remotePorts = new RemotePortForwarder({
+  hosts: async () => [...new Set((await ptys.list()).map((s) => projects.workspace(s.workspaceId)?.host).filter((h): h is string => h !== undefined))].filter((id) => hosts.statusOf(id).state === 'connected'),
+  scan: (id) => hosts.remotePorts(id),
+  describe: (id, port) => hosts.describeRemotePort(id, port),
+  forwarded: (id) => hosts.forwardsOf(id).map((f) => f.remote),
+  forward: (id, port) => hosts.forwardPort(id, port),
+  unforward: (id, port) => hosts.unforwardPort(id, port),
+  enabled: () => settings.get().autoForwardPorts,
+  isFocused: () => getMainWindow()?.isFocused() ?? false
+})
 // Dictado local (ARCHITECTURE §3.22): whisper-cli + modelo en ~/.config/omni/models.
 // `OMNI_FAKE_WHISPER` (texto fijo sin binario) solo vale en dev: la app empaquetada nunca lo lee.
 const diagnostics = new DiagnosticsService()
@@ -158,6 +171,35 @@ async function upgradeDaemon(): Promise<void> {
   getMainWindow()?.webContents.reload()
 }
 
+/** Tope para cancelar los túneles al salir: pasado esto omni se cierra igual. */
+const QUIT_FORWARDS_MS = 2000
+
+/** Archivos que Finder pidió abrir (doble clic en un .md, §3.20) antes de que existiera el puente de control. */
+const finderQueue: string[] = []
+/** IPC y ventana listos: lo de Finder va directo al socket de control, que espera al renderer si recarga. */
+let finderReady = false
+
+/**
+ * Abre en omni un archivo que mandó Finder, por el mismo camino que `omni open <ruta>` (§3.21). Sin
+ * ventana (se cerró y omni sigue en el dock) crea una. Un fallo se muestra con el aviso nativo de macOS:
+ * el doble clic no tiene otro lugar donde contarlo.
+ */
+function openFromFinder(path: string): void {
+  const win = getMainWindow() ?? createWindow()
+  if (win.isMinimized()) win.restore()
+  win.show()
+  void control.handle({ type: 'open', path, from: 'finder' }).then((r) => {
+    if (!r.ok) dialog.showErrorBox('omni no pudo abrir el archivo', r.error ?? path)
+  })
+}
+
+// Se registra antes de `ready`: macOS manda `open-file` también cuando el doble clic es el que lanza omni.
+app.on('open-file', (event, path) => {
+  event.preventDefault()
+  if (finderReady) openFromFinder(path)
+  else finderQueue.push(path)
+})
+
 app.whenReady().then(async () => {
   // Primer arranque sin proyectos: se registra la carpeta desde la que se lanzó.
   if (projects.list().length === 0) projects.add(process.env.OMNI_CWD || process.cwd())
@@ -184,10 +226,12 @@ app.whenReady().then(async () => {
   if (early?.r.sessions.length) revivedSummary = { sessions: (revivedSummary?.sessions ?? 0) + early.r.sessions.length, resumed: (revivedSummary?.resumed ?? 0) + early.r.resumed }
   showBrand()
   buildMenu()
-  const ipc = registerIpc({ ptys, hosts, revived: { take: () => takeRevived() }, projects, settings, browsers, profiles, state, files, todos, branches, notifier, worktrees, git, cost, broadcasts, docs, watcher, whisper, control, diagnostics, lsp, daemon: { upgrade: upgradeDaemon } })
+  const ipc = registerIpc({ ptys, hosts, revived: { take: () => takeRevived() }, projects, settings, browsers, profiles, state, files, todos, branches, notifier, worktrees, git, cost, broadcasts, docs, watcher, whisper, control, diagnostics, lsp, remotePorts, daemon: { upgrade: upgradeDaemon } })
   // El handler del protocolo solo se puede registrar con la app lista; va antes de la ventana para que el primer preview ya lo encuentre.
   protocol.handle(FILE_SCHEME, createFileProtocolHandler(() => projects.workspaces(), async (id) => (await hosts.ensure(id)).fs))
   createWindow()
+  finderReady = true
+  finderQueue.splice(0).forEach(openFromFinder)
   if (!early) void remoteRevive.then((r) => ipc.sessionsAdded(r.sessions))
   // Un host que se conecta (a mano o al reconectar) revive lo que quedó pendiente de él.
   hosts.onStatus((status) => {
@@ -213,6 +257,16 @@ app.whenReady().then(async () => {
   // Hosts con carpetas de algún proyecto: se conectan solos al abrir (sin esperar).
   for (const id of new Set(projects.list().flatMap((p) => p.locations.map((l) => l.host).filter((h): h is string => !!h)))) void hosts.connect(id)
   cost.start()
+  remotePorts.start()
+  // Los túneles se cancelan antes de salir (`unforwardAll`); con tope, para que un ssh colgado no retenga omni.
+  let forwardsClosed = false
+  app.on('will-quit', (event) => {
+    remotePorts.stop()
+    if (forwardsClosed || hosts.allForwards().length === 0) return
+    event.preventDefault()
+    forwardsClosed = true
+    void Promise.race([hosts.unforwardAll(), new Promise((done) => setTimeout(done, QUIT_FORWARDS_MS))]).finally(() => app.quit())
+  })
   control.start().catch((err: unknown) => console.warn('[omni] sin socket de control:', err))
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

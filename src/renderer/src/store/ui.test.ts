@@ -18,7 +18,10 @@ describe('ancho del sidebar', () => {
     expect(useUi.getState().sidebarWidth).toBe(SIDEBAR_DEFAULT)
   })
 
-  it('showHidden arranca apagado: los ocultos nunca quedan a la vista tras recargar', () => {
+  it('showHidden arranca apagado sin nada guardado; setShowHidden sin localStorage (Node) no rompe', () => {
     expect(useUi.getState().showHidden).toBe(false)
+    useUi.getState().setShowHidden(true)
+    expect(useUi.getState().showHidden).toBe(true)
+    useUi.getState().setShowHidden(false)
   })
 })

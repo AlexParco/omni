@@ -1,15 +1,17 @@
 import type { JSX } from 'react'
 import { reloadDoc, saveDoc } from '@/panes/editor/editor-host'
+import { richEditorOf } from '@/panes/preview/preview-host'
 import { docLabel, useDocs } from '@/store/docs'
+import { usePreview } from '@/store/preview'
 import { useSessions, workspaceOf } from '@/store/sessions'
 import { useUi } from '@/store/ui'
 import { ListPicker, type PickerItem } from '@/ui/ListPicker'
 import { ICON, RefreshCw } from '@/ui/icons'
 
 /**
- * `⌘S` sobre un editor cuyo archivo cambió en disco con el buffer sucio (ARCHITECTURE §3.19): o se
- * pisa lo de disco con el buffer, o se recarga lo de disco perdiendo el buffer, o nada. Mismo molde
- * que `ConfirmKill`.
+ * Guardar un documento cuyo archivo cambió en disco con cambios sin guardar: `⌘S` en el editor de código
+ * (ARCHITECTURE §3.19) o el autoguardado del Markdown editable (§3.20). O se pisa lo de disco con lo
+ * del pane, o se recarga lo de disco perdiendo lo del pane, o nada. Mismo molde que `ConfirmKill`.
  */
 export function ConfirmOverwriteDoc(): JSX.Element | null {
   const id = useDocs((s) => s.pendingSave)
@@ -38,8 +40,14 @@ export function ConfirmOverwriteDoc(): JSX.Element | null {
       onClose={close}
       onPick={(item) => {
         close()
-        if (item.id === 'overwrite') void saveDoc(id, true)
-        else if (item.id === 'reload') void reloadDoc(id)
+        const markdown = session.agent === 'preview'
+        if (item.id === 'overwrite') {
+          if (markdown) richEditorOf(id)?.save(true)
+          else void saveDoc(id, true)
+        } else if (item.id === 'reload') {
+          if (markdown) void usePreview.getState().reload(id, true)
+          else void reloadDoc(id)
+        }
       }}
     />
   )

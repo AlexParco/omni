@@ -65,6 +65,18 @@ describe('sanitize', () => {
     expect(sanitize({ reviveSessions: 'no', openAtLogin: 1 })).toMatchObject({ reviveSessions: true, openAtLogin: false })
   })
 
+  it('skipPermissions apagado por defecto; solo booleanos', () => {
+    expect(sanitize({}).skipPermissions).toBe(false)
+    expect(sanitize({ skipPermissions: true }).skipPermissions).toBe(true)
+    expect(sanitize({ skipPermissions: 'yes' }).skipPermissions).toBe(false)
+  })
+
+  it('autoForwardPorts encendido por defecto; solo booleanos', () => {
+    expect(sanitize({}).autoForwardPorts).toBe(true)
+    expect(sanitize({ autoForwardPorts: false }).autoForwardPorts).toBe(false)
+    expect(sanitize({ autoForwardPorts: 'no' }).autoForwardPorts).toBe(true)
+  })
+
   it('keys: solo parejas capa:comando con chords plausibles, máximo 3', () => {
     expect(
       sanitize({

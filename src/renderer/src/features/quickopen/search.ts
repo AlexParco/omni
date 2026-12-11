@@ -38,12 +38,30 @@ export function parseQuery(input: string): ParsedQuery {
 }
 
 /**
- * Lo escrito es una ruta de carpeta para abrir como proyecto: `~`, `~/repo`, o absoluta bajo la carpeta
- * de usuario (`/Users/yo/repo`, `/home/yo/repo`; main solo sugiere ahí). `/src/app` sigue siendo
- * búsqueda de archivos (prefijo `/`). Devuelve la ruta sin espacios a los lados, o `null`.
+ * Ruta tal como se pega desde otro lado, en la forma que entiende main: sin comillas (`'…'` o `"…"`, como
+ * las deja `quoteForShell` o arrastrar a Terminal), sin `\ ` de espacios escapados y sin `file://`.
+ */
+function unwrapPasted(text: string): string {
+  const quoted = /^(['"])(.*)\1$/.exec(text)
+  if (quoted) return quoted[1] === "'" ? quoted[2].replaceAll("'\\''", "'") : quoted[2]
+  if (text.startsWith('file://')) {
+    try {
+      return decodeURIComponent(new URL(text).pathname)
+    } catch {
+      return text
+    }
+  }
+  return text.replace(/\\(.)/g, '$1')
+}
+
+/**
+ * Lo escrito es una ruta de carpeta (se abre como proyecto) o de archivo: `~`, `~/repo`, o absoluta bajo la
+ * carpeta de usuario (`/Users/yo/repo`, `/home/yo/repo`; main solo sugiere ahí), también pegada entre
+ * comillas, con espacios escapados o como `file://`. `/src/app` sigue siendo búsqueda de archivos
+ * (prefijo `/`). Devuelve la ruta limpia, o `null`.
  */
 export function pathQuery(input: string): string | null {
-  const text = input.trim()
+  const text = unwrapPasted(input.trim())
   if (text === '~' || text.startsWith('~/')) return text
   if (/^\/(Users|home)\/[^/]+/.test(text)) return text
   return null

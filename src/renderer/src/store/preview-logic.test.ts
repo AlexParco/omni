@@ -79,7 +79,7 @@ describe('isExternal / splitHref / hostOf', () => {
   })
 })
 
-describe('isAllowedUri (ALLOWED_URI de DOMPurify)', () => {
+describe('isAllowedUri (ALLOWED_URI)', () => {
   it('acepta web, el protocolo del workspace, rutas relativas y anclas', () => {
     expect(isAllowedUri('https://a.b/c')).toBe(true)
     expect(isAllowedUri('http://localhost:3000')).toBe(true)

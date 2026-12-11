@@ -9,7 +9,7 @@ import { useUi } from '@/store/ui'
 /** Atajo a mostrar para un comando: primero el de la capa donde está el foco, luego ⌘. */
 export function hintFor(commandId: string, focus: 'list' | 'terminal'): string | undefined {
   const chords = keymap.chordsFor(commandId)
-  const order: Layer[] = focus === 'terminal' ? ['global', 'terminal'] : ['list', 'global', 'terminal']
+  const order: Layer[] = focus === 'terminal' ? ['global', 'terminal', 'markdown'] : ['list', 'global', 'terminal', 'markdown']
   for (const layer of order) {
     const hit = chords.find((c) => c.layer === layer)
     if (hit) return prettyChord(hit.chord, layer === 'terminal' ? currentPrefix() : undefined)

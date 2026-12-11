@@ -44,7 +44,7 @@ export function guessKind(path: string): 'file' | 'dir' {
 }
 
 /** Extensiones que `open` abre como vista previa (§3.20) en vez de editor. */
-const PREVIEW_EXT = new Set(['md', 'markdown', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'pdf'])
+const PREVIEW_EXT = new Set(['md', 'markdown', 'mdx', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'pdf'])
 
 /** Qué pane abre `open` para un archivo: `preview` para Markdown, imágenes y PDF; `editor` para el resto. */
 export function docKindFor(path: string): DocKind {
@@ -118,6 +118,7 @@ export function fromLabel(from: string): string {
   const clean = from.trim()
   if (clean === '' || clean === 'cli') return 'CLI'
   if (clean === 'mcp') return 'MCP'
+  if (clean === 'finder') return 'Finder'
   if (clean.startsWith('mcp:')) {
     const agent = clean.slice(4).trim()
     return agent ? `MCP · ${agent}` : 'MCP'

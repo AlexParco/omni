@@ -465,6 +465,12 @@ export interface ConsoleEntry {
 
 /* ---------- quick open y to-do (ronda canvas 05 / 09b) ---------- */
 
+/** Ruta que completa lo escrito en el quick open (§3.11): una carpeta se abre como proyecto; un archivo, tal cual. */
+export interface PathSuggestion {
+  path: string
+  kind: 'dir' | 'file'
+}
+
 /** Archivo de un workspace encontrado por el quick open. */
 export interface FileHit {
   workspaceId: string
@@ -611,6 +617,10 @@ export interface Settings {
   reviveSessions: boolean
   /** Abrir omni al iniciar sesión en macOS (solo la app empaquetada; en dev no se registra). */
   openAtLogin: boolean
+  /** Lanzar los agentes con su flag de "sin pedir permisos" (`--dangerously-skip-permissions` en Claude Code); ⌥⏎ en el launcher hace lo contrario. */
+  skipPermissions: boolean
+  /** Reenviar solos al Mac los puertos de desarrollo que escuchan en los servidores con terminales abiertas (§3.26). */
+  autoForwardPorts: boolean
 }
 
 export type TerminalFontId = 'menlo' | 'jetbrains-mono' | 'geist-mono' | 'hack-nerd'
@@ -642,7 +652,7 @@ export function terminalFontFamily(id: TerminalFontId): string {
  * Terminal por defecto como la ve Orca en este Mac: Menlo, líneas pegadas, peso medio. El scroll va al
  * doble del de xterm (1×), que en el trackpad se siente lento al lado de Terminal.app o Ghostty.
  */
-export const DEFAULT_SETTINGS: Settings = { prefix: 'ctrl+a', terminalFontSize: 13, keys: {}, notifications: 'all', terminalFont: 'menlo', terminalLineHeight: 1, terminalFontWeight: 500, terminalScrollSpeed: 2, reviveSessions: true, openAtLogin: false }
+export const DEFAULT_SETTINGS: Settings = { prefix: 'ctrl+a', terminalFontSize: 13, keys: {}, notifications: 'all', terminalFont: 'menlo', terminalLineHeight: 1, terminalFontWeight: 500, terminalScrollSpeed: 2, reviveSessions: true, openAtLogin: false, skipPermissions: false, autoForwardPorts: true }
 
 /* ---------- puertos en escucha (ARCHITECTURE §3.24) ---------- */
 
@@ -680,6 +690,16 @@ export interface ListeningProcess {
   self: boolean
   /** `dev`: servicio levantado desde una carpeta o desde omni; `system`: app o daemon del sistema (cwd `/`). */
   kind: 'dev' | 'system'
+  /** Puerto de un servidor reenviado a este Mac (§3.26): la fila es el túnel, y `cwd`/`command` son del proceso del host. */
+  forward?: PortForward
+}
+
+/** Origen de un puerto reenviado: el host y el puerto allá (el del Mac es `ports[0]` de la fila). */
+export interface PortForward {
+  hostId: string
+  /** Nombre del host para mostrar (`vps-dev`). */
+  host: string
+  remotePort: number
 }
 
 /** Resultado de detener un proceso: `forced` si hizo falta SIGKILL tras el SIGTERM. */
